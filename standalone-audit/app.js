@@ -87,6 +87,7 @@ auditBackend: "",
 auditLoading: false,
 auditSearch: "",
 auditStatusFilter: "",
+  auditPdfMode: "",
 auditSearchDraft: "",
 auditLinkedItem: "",
 auditLinkedAction: "",
@@ -492,6 +493,7 @@ function downloadBlob(filename, blob) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
+function selectedAuditPdfMode(){return state.auditPdfMode || (state.auditStatusFilter==='Draft'?'draft':'final');}
 function auditQueryKey(){const q=new URLSearchParams({page:String(state.auditPage),pageSize:String(state.auditPageSize),auditYear:String(state.auditYear),company:auditEntityValue()});if(state.auditLinkedItem)q.set('entryId',state.auditLinkedItem);if(state.auditStatusFilter)q.set('status',state.auditStatusFilter);if(state.auditSearch.trim())q.set('q',state.auditSearch.trim());return q.toString();}
 async function loadAuditEntries() {
   if (!canAccessAudit()) return [];
@@ -983,7 +985,8 @@ function renderAuditReport(entries) {
             <h3>${escapeHtml(auditEntityValue())} — Audit report ${escapeHtml(state.auditYear)}</h3>
           </div>
           <div class="input-actions">
-            <button class="action-icon add" id="downloadAuditReport" title="${state.auditStatusFilter==='Draft'?'Download draft report PDF':'Download report PDF'}" aria-label="${state.auditStatusFilter==='Draft'?'Download draft report PDF':'Download report PDF'}">
+            <label class="field"><span>Annual report PDF</span><select id="auditPdfMode" aria-label="Annual report PDF type"><option value="final" ${selectedAuditPdfMode()==='final'?'selected':''}>Finalised report</option><option value="draft" ${selectedAuditPdfMode()==='draft'?'selected':''}>Draft report</option></select></label>
+            <button class="action-icon add" id="downloadAuditReport" title="${selectedAuditPdfMode()==='draft'?'Download draft report PDF':'Download report PDF'}" aria-label="${selectedAuditPdfMode()==='draft'?'Download draft report PDF':'Download report PDF'}">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12" /><path d="m7 10 5 5 5-5" /><path d="M5 21h14" /></svg>
             </button>
           </div>
@@ -1330,7 +1333,7 @@ let auditDownloadPending = false;
 async function downloadAuditPdf() {
   if (auditDownloadPending) return;
   auditDownloadPending = true;
-  const company = auditEntityValue(), year = state.auditYear;
+  const company = auditEntityValue(), year = state.auditYear, reportMode=selectedAuditPdfMode();
   const showStatus = message => { const status = qs("#auditDownloadStatus"); if (status) status.textContent = message; };
   const button = qs("#downloadAuditReport");
   button?.setAttribute("disabled", "disabled");
@@ -1339,7 +1342,7 @@ async function downloadAuditPdf() {
   const progressBar=qs("#auditDownloadProgress");
   if(progressBar){progressBar.hidden=false;progressBar.removeAttribute("value");}
   const startedAt=Date.now();
-  const progress=()=>showStatus(`Preparing ${company} report for ${year}… ${Math.floor((Date.now()-startedAt)/1000)} seconds. Large reports can take a few minutes. Your download will start automatically.`);
+  const progress=()=>showStatus(`Preparing ${company} ${reportMode==='draft'?'draft':'finalised'} report for ${year}… ${Math.floor((Date.now()-startedAt)/1000)} seconds. Large reports can take a few minutes. Your download will start automatically.`);
   progress();
   const progressTimer=setInterval(progress,1000);
   if(button)button.innerHTML='<span aria-hidden="true">…</span>';
@@ -1348,7 +1351,7 @@ async function downloadAuditPdf() {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ auditYear: year, auditEntity: company, reportMode: state.auditStatusFilter === "Draft" ? "draft" : "final" }),
+      body: JSON.stringify({ auditYear: year, auditEntity: company, reportMode }),
       signal: AbortSignal.timeout(420000),
     });
     if (!response.ok) {
@@ -1615,7 +1618,8 @@ function bindAuditEvents() {
     state.auditPage += 1;
     renderAudit();
   });
-  bindEvent("#auditStatusFilter","change",event=>{state.auditStatusFilter=event.target.value;state.auditPage=1;renderAudit();});
+  bindEvent("#auditPdfMode","change",event=>{state.auditPdfMode=event.target.value;const button=qs("#downloadAuditReport"),label=selectedAuditPdfMode()==="draft"?"Download draft report PDF":"Download report PDF";button?.setAttribute("title",label);button?.setAttribute("aria-label",label);});
+  bindEvent("#auditStatusFilter","change",event=>{state.auditPdfMode="";state.auditStatusFilter=event.target.value;state.auditPage=1;renderAudit();});
   bindEvent("#auditPageSize", "change", (event) => {
     state.auditPageSize = Number(event.target.value) || 5;
     state.auditPage = 1;

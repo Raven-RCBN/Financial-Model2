@@ -74,7 +74,7 @@ async function renderPdf(script,payload){
  activePdfs++;
  try{return await new Promise((resolve,reject)=>{
  const child=spawn(pythonPath,[script],{env:{...process.env,AUDIT_UPLOAD_ROOT:auditUploadDir,AUDIT_BRAND_ROOT:path.join(dataDir,'branding')},stdio:['pipe','pipe','pipe']}),parts=[];let bytes=0;
- const timer=setTimeout(()=>child.kill(),180000);child.stdout.on('data',part=>{bytes+=part.length;if(bytes>160*1024*1024)child.kill();else parts.push(part);});child.stderr.resume();child.stdin.on('error',()=>{});child.on('error',reject);child.on('close',status=>{clearTimeout(timer);const result={status,stdout:Buffer.concat(parts)};if(status===0)lastPdf={key:cacheKey,at:Date.now(),result};resolve(result);});child.stdin.end(JSON.stringify(payload));
+ const timer=setTimeout(()=>child.kill(),360000);child.stdout.on('data',part=>{bytes+=part.length;if(bytes>160*1024*1024)child.kill();else parts.push(part);});child.stderr.resume();child.stdin.on('error',()=>{});child.on('error',reject);child.on('close',status=>{clearTimeout(timer);const result={status,stdout:Buffer.concat(parts)};if(status===0)lastPdf={key:cacheKey,at:Date.now(),result};resolve(result);});child.stdin.end(JSON.stringify(payload));
  });}finally{activePdfs--;}
 }
 async function handle(req,res){
@@ -239,6 +239,8 @@ async function handle(req,res){
  if(child==='audit-pdf'){
   if(req.method!=='POST')return notFound(req,res);
   const patch=await bodyJson(req),year=String(patch.auditYear||'');
+  if(!/^\d{4}$/.test(year))return badRequest(req,res,'Choose a four-digit report year.');
+  if(patch.reportMode&&!['draft','final'].includes(patch.reportMode))return badRequest(req,res,'Choose Draft or Finalised report.');
   const company=requireCompany(patch.auditEntity||patch.company);
   const draftReport=patch.reportMode==='draft';
   const entries=companyEntries(await allAuditEntries(dbPath,projectId,year),context,company).filter(visibleIssue).filter(e=>draftReport ? e.status==='Draft' : e.status!=='Draft');
@@ -247,7 +249,7 @@ async function handle(req,res){
   const imported=!issueScope && !draftReport && report?.companyName===company;
   const reportSettings=companyReportSettings(context,company,year);
   const script=path.join(__dirname,'render_source_report.py');
-  const result=await renderPdf(script,{entries,reportSettings,draftReport,auditEntity:company,sourceReport:imported?report:null,sourceDirectory:imported?path.join(dataDir,'reports',year):null,brandingLogoUrl:context.project.settings?.brandingLogoUrl});
+  const result=await renderPdf(script,{entries,reportSettings,reportYear:year,draftReport,auditEntity:company,sourceReport:imported?report:null,sourceDirectory:imported?path.join(dataDir,'reports',year):null,brandingLogoUrl:context.project.settings?.brandingLogoUrl});
   if(result.status!==0)throw new Error('Audit PDF could not be generated. Check report data and server PDF dependencies.');
   res.setHeader('Content-Disposition',`attachment; filename="audit-${draftReport?'draft-':''}report-${year.replace(/[^0-9]/g,'')||'all'}.pdf"`);return send(req,res,200,result.stdout,'application/pdf');
  }

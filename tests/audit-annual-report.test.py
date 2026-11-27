@@ -1,0 +1,75 @@
+import unittest,importlib.util,io,base64,tempfile,os,hashlib,json,re
+from pathlib import Path
+from pypdf import PdfReader,PdfWriter
+from PIL import Image
+spec=importlib.util.spec_from_file_location('annual_renderer',Path(__file__).resolve().parents[1]/'standalone-audit/render_source_report.py');r=importlib.util.module_from_spec(spec);spec.loader.exec_module(r)
+
+def photo(label='Fixed drain'):
+    data=io.BytesIO();Image.new('RGB',(640,480),'#648e6b').save(data,format='PNG')
+    return dict(dataUrl='data:image/png;base64,'+base64.b64encode(data.getvalue()).decode(),description=label)
+def row(i,department='Fleet',year='2026',status='Draft',**extra):
+    return dict(id=str(i),department=department,entity='Synthetic Estate',auditYear=year,status=status,priority='High',finding='1. First observation (Image 1).\n2. Second observation.',impact='Test impact',actions=[],observationImages=[photo()],**extra)
+def render(entries,draft=True,year='2026',**extra):
+    return PdfReader(io.BytesIO(r.build(dict(entries=entries,draftReport=draft,reportYear=year,auditEntity='Synthetic Estate',reportSettings={'auditReportTitle':'2025 Internal Audit Report'},**extra))))
+def text(pdf):return '\n'.join(page.extract_text() for page in pdf.pages)
+
+class AnnualReportTests(unittest.TestCase):
+ def test_numbered_points_exclude_refs_dates_recommendations_and_count_restarted_lists(self):
+    self.assertEqual(r.numbered_points('1. A (Image 1, 2)\n2026 audit\n2. B\n- Bullet\nLocation 2\n1. C'),3)
+    summary=r.report_summary([dict(department='A',priority='High',finding='1. A\n2. B',recommendation='1. R\n2. S'),dict(department='A',priority='Medium',finding='1. C'),dict(department='B',priority='Low',finding='Unnumbered')])
+    self.assertEqual(summary['points'],3);self.assertEqual(summary['risks']['High'],2);self.assertEqual(summary['risks']['Medium'],1);self.assertEqual(summary['unnumbered'],1)
+ def test_same_format_draft_and_final_year_rollover_mode_isolation(self):
+    for year in ['2026','2027']:
+     for draft in [True,False]:
+      chosen=row(1,year=year,status='Draft' if draft else 'Open');other=row(2,year=year,status='Open' if draft else 'Draft');chosen['finding']='1. CHOSEN_ONLY\n2. Another point';other['finding']='1. DO_NOT_EXPORT'
+      pdf=render([chosen,other],draft,year);t=text(pdf)
+      self.assertIn('Detailed Table of Contents',t);self.assertIn('Overall Audit Findings',t);self.assertIn('2 numbered observation points',t);self.assertIn('CHOSEN_ONLY',t);self.assertNotIn('DO_NOT_EXPORT',t)
+      self.assertEqual(pdf.metadata['/AuditReportYear'],year);self.assertEqual(pdf.metadata['/AuditReportMode'],'draft' if draft else 'final');self.assertEqual(pdf.metadata['/AuditNumberedPoints'],'2');self.assertIn(year+' Internal Audit Report',t)
+      if draft:self.assertTrue(all('DRAFT - FOR REVIEW ONLY' in p.extract_text() for p in pdf.pages))
+      else:self.assertNotIn('DRAFT',t);self.assertTrue(all(year+' FINALISED AUDIT REPORT' in p.extract_text() for p in pdf.pages))
+ def test_one_company_and_one_year_required(self):
+    with self.assertRaises(ValueError):render([row(1),row(2,year='2027')])
+    bad=row(1);bad['entity']='Another Estate'
+    with self.assertRaises(ValueError):render([bad])
+ def test_detailed_links_and_ranges_match_real_finding_pages(self):
+    pdf=render([row(1,'Security'),row(2,'Accounts'),row(3,'Accounts')]);t=text(pdf)
+    starts={}
+    for i,page in enumerate(pdf.pages):
+     match=re.search(r'Draft finding (\d+)\s*\|',page.extract_text())
+     if match:starts[int(match[1])]=i
+    self.assertEqual(len(starts),3);targets=[]
+    for page in pdf.pages:
+     for annotation in page.get('/Annots',[]):
+      dest=annotation.get_object().get('/Dest')
+      if dest:
+       ref=dest[0];idx=ref if isinstance(ref,int) else next(i for i,p in enumerate(pdf.pages) if p.indirect_reference==ref);targets.append(idx)
+    self.assertEqual(len(targets),6) # Two departments + three sections + risk summary.
+    self.assertTrue(set(starts.values()).issubset(targets));self.assertLess(t.index('Accounts'),t.index('Security'))
+ def test_photos_comments_responses_and_reopening_history_preserved(self):
+    entry=row(1,status='Open');entry['actions']=[dict(id='a',description='Complete repair',owner='Tester',status='Open',reopenHistory=[{'type':'reopened','actor':'milo','at':'2026-11-27','reason':'HISTORY_REASON','from':{'status':'Closed','owner':'Original','dueDate':'2026-01-01'},'to':{'status':'Open','owner':'Tester','dueDate':'2027-01-01'}}],responses=[dict(author='Tester',text='RESPONSE_TEXT',images=[photo('RESPONSE_IMAGE_COMMENT')])])]
+    pdf=render([entry],False);t=text(pdf)
+    for word in ['Fixed drain','Complete repair','RESPONSE_TEXT','RESPONSE_IMAGE_COMMENT','HISTORY_REASON','milo','Original']:self.assertIn(word,t)
+    self.assertEqual(t.count('Complete repair'),1)
+ def test_many_photos_and_long_comments_remain_in_report(self):
+    entry=row(1);entry['finding']='1. Many images (Images 1-12).\n2. More observations.';entry['observationImages']=[photo(f'CAPTION_{n}') for n in range(1,13)]
+    pdf=render([entry]);t=text(pdf)
+    for n in range(1,13):self.assertIn(f'CAPTION_{n}',t)
+    self.assertNotIn('Matching evidence',t)
+ def test_chart_bounds_collisions_multiple_pages_and_counts(self):
+    entries=[dict(department=f'Dept {i:02}',finding='\n'.join(f'{n}. Point' for n in range(1,i+2)),priority=['Low','Medium','High','Critical'][i%4]) for i in range(24)]
+    summary=r.report_summary(entries);raw,positions=r.risk_chart_pages(summary,'Synthetic','2027',True,{},2)
+    self.assertEqual(len(PdfReader(io.BytesIO(raw)).pages),3);self.assertEqual(len(positions),24)
+    self.assertEqual(sum(g['total'] for g in summary['departments']),sum(range(1,25)))
+ def test_imported_narrative_regenerated_without_modifying_original_pdf(self):
+    with tempfile.TemporaryDirectory() as folder:
+     writer=PdfWriter();writer.add_blank_page(width=595,height=842);original=Path(folder)/'original.pdf'
+     with original.open('wb') as f:writer.write(f)
+     before=original.read_bytes();digest=hashlib.sha256(before).hexdigest()
+     e=row('unused',status='Open');e['id']='oban_2026_issue_01';e['sourceReport']=dict(sha256=digest,originalRecommendation='ORIGINAL_RECOMMENDATION',managementResponse='ORIGINAL_MANAGEMENT_RESPONSE',timeline='Original timeline',tables=[{'rows':[['Evidence','Value'],['ORIGINAL_TABLE','Retained']]}])
+     baseline=[e['department'],e['priority'],e['finding'],e['impact'],e['sourceReport']['originalRecommendation'],e['sourceReport']['managementResponse']]
+     report=dict(year='2026',sha256=digest,pageCount=1,issueCount=1,sectionHashes={e['id']:hashlib.sha256(json.dumps(baseline,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()})
+     pdf=render([e],False,sourceReport=report,sourceDirectory=folder);t=text(pdf)
+     self.assertIn('Detailed Table of Contents',t)
+     for phrase in ['ORIGINAL_RECOMMENDATION','ORIGINAL_MANAGEMENT_RESPONSE','ORIGINAL_TABLE']:self.assertIn(phrase,t)
+     self.assertEqual(original.read_bytes(),before)
+if __name__=='__main__':unittest.main()

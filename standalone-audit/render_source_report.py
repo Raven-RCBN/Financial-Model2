@@ -1,8 +1,9 @@
-"""Preserve the supplied report's original pages; append current database follow-up.
-The source narrative is immutable. Workflow changes and additional findings are
-rendered from current database records in a clearly labelled appendix.
+"""Annual company-scoped draft/final reports with numbered-point risk summaries.
+Uploaded historical PDFs are verified when supplied and never modified.
 """
-import hashlib,html,json,sys,os,base64,re
+import hashlib,html,json,sys,os,base64,re,math,textwrap
+from collections import OrderedDict,Counter
+from datetime import date
 from io import BytesIO
 from pathlib import Path
 from pypdf import PdfReader,PdfWriter
@@ -10,6 +11,10 @@ from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet,ParagraphStyle
 from reportlab.platypus.tableofcontents import TableOfContents
 from reportlab.platypus import SimpleDocTemplate,Paragraph,Spacer,PageBreak,Image,Table
+from reportlab.pdfgen import canvas
+from reportlab.lib.pagesizes import A4,landscape
+from pypdf.annotations import Link
+from pypdf.generic import Fit
 
 
 def styled_text(value,styles=None):
@@ -53,156 +58,278 @@ def evidence_image(item,compact=False):
     img.drawWidth=img.imageWidth*scale;img.drawHeight=img.imageHeight*scale
     return img
 
+# Only numbered observation lines count; image references, dates, bullets and
+# recommendation numbers in other fields never contribute to this measure.
+POINT_PATTERN=re.compile(r'^\s*(\d{1,3})[.)]\s+',re.M)
+RISK_ORDER=['Critical','High','Medium','Low','Unrated']
+RISK_COLOURS={'Critical':'#ad2831','High':'#fa4e32','Medium':'#22bd44','Low':'#4385ba','Unrated':'#7c8790'}
+INK=colors.HexColor('#193d2d')
+
+def numbered_points(value):
+    return len(POINT_PATTERN.findall(str(value or '')))
+
+def report_summary(entries):
+    groups=OrderedDict();totals=Counter();unnumbered=0
+    for e in entries:
+        dept=e.get('department') or 'Unassigned';risk=e.get('priority') if e.get('priority') in RISK_ORDER else 'Unrated'
+        group=groups.setdefault(dept,dict(department=dept,total=0,sections=0,unnumbered=0,risks=Counter(),highest='Unrated'))
+        count=numbered_points(e.get('finding'));group['sections']+=1;group['total']+=count;group['risks'][risk]+=count;totals[risk]+=count
+        if not count:group['unnumbered']+=1;unnumbered+=1
+        if count and RISK_ORDER.index(risk)<RISK_ORDER.index(group['highest']):group['highest']=risk
+    return dict(points=sum(totals.values()),sections=len(entries),departments=list(groups.values()),risks=totals,unnumbered=unnumbered)
+
+def annual_year(payload,entries):
+    years={str(e.get('auditYear')) for e in entries if e.get('auditYear')}
+    year=str(payload.get('reportYear') or payload.get('auditYear') or (next(iter(years)) if len(years)==1 else ''))
+    if not year:
+        match=re.search(r'\b(\d{4})\b',str((payload.get('reportSettings') or {}).get('auditReportTitle') or ''))
+        year=match[1] if match else str(date.today().year)
+    if not re.fullmatch(r'\d{4}',year) or any(y!=year for y in years):raise ValueError('Export one report year at a time.')
+    return year
+
+def section_title(entry):
+    dept=str(entry.get('department') or 'Unassigned')
+    area=str(entry.get('area') or '').strip();reference=str(entry.get('reference') or '').strip()
+    lines=[line.strip() for line in str(entry.get('finding') or '').splitlines() if line.strip()]
+    first=next((line for line in lines if POINT_PATTERN.match(line)),lines[0] if lines else 'Observation')
+    first=POINT_PATTERN.sub('',first,count=1);first=re.split(r'\(?\bimages?\s*#?\s*\d',first,flags=re.I)[0].strip(' .:-(')
+    first=re.split(r'\.\s+',first,maxsplit=1)[0]
+    label=next((s for s in [reference,area] if s and s.casefold() not in [dept.casefold(),'general','audit observation','sop compliance']), '')
+    if label and first and label.casefold() not in first.casefold():first=label+' - '+first
+    return textwrap.shorten(first or label or 'Observation',width=95,placeholder='...')
+
+def source_integrity(payload,entries):
+    report=payload.get('sourceReport')
+    if not report:return
+    raw=(Path(payload['sourceDirectory'])/'original.pdf').read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=report['sha256']:raise ValueError('Source PDF checksum mismatch')
+    if len(PdfReader(BytesIO(raw)).pages)!=report['pageCount']:raise ValueError('Source PDF page count mismatch')
+    originals=[e for e in entries if (e.get('sourceReport') or {}).get('sha256')==report['sha256']]
+    expected={f"oban_{report['year']}_issue_{i:02d}" for i in range(1,report['issueCount']+1)}
+    if {e['id'] for e in originals}!=expected:raise ValueError('Imported report sections are missing or duplicated')
+    for e in originals:
+        src=e['sourceReport'];baseline=[e.get('department'),e.get('priority'),e.get('finding'),e.get('impact'),src.get('originalRecommendation'),src.get('managementResponse')]
+        digest=hashlib.sha256(json.dumps(baseline,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+        if digest!=report['sectionHashes'][e['id']]:raise ValueError('Imported source narrative failed verification')
+
+def get_logo():
+    return next((p for p in [Path(__file__).resolve().parent/'public/agrinexus-logo.jpeg',Path(__file__).resolve().parent.parent/'public/agrinexus-logo.jpeg',Path.cwd()/'public/agrinexus-logo.jpeg'] if p.is_file()),None)
+
+def furniture(c,width,height,company,year,draft,settings,page_number=None):
+    c.saveState();c.setFillColor(INK);c.setFont('Helvetica-Oblique',9)
+    c.drawString(55,height-34,company);c.drawRightString(width-88,height-34,settings.get('auditConfidentiality') or 'Private & Confidential')
+    c.setStrokeColor(colors.HexColor('#65796b'));c.setLineWidth(.6);c.line(55,height-45,width-55,height-45);c.line(55,43,width-55,43)
+    logo=get_logo()
+    if logo:
+        c.drawImage(str(logo),width-78,height-40,23,23,mask='auto',preserveAspectRatio=True);c.drawImage(str(logo),55,13,22,22,mask='auto',preserveAspectRatio=True)
+    c.setFont('Helvetica-Bold',9);c.setFillColor(colors.HexColor('#b7433d') if draft else INK)
+    c.drawCentredString(width/2,25,'DRAFT - FOR REVIEW ONLY' if draft else f'{year} FINALISED AUDIT REPORT')
+    if page_number is not None:c.drawRightString(width-55,25,str(page_number))
+    c.restoreState()
+
+def image_references(line,maximum):
+    numbers=[]
+    for match in re.findall(r'\bimages?\s*#?\s*(\d+(?:\s*(?:[,/&–—-]|and|to)\s*#?\s*\d+)*)',line,re.I):
+        for part in re.split(r'[,/&]|\band\b',match):
+            bounds=[int(n) for n in re.findall(r'\d+',part)]
+            if bounds:numbers.extend(range(max(1,bounds[0]),min(maximum,bounds[-1])+1))
+    return list(dict.fromkeys(numbers))
+
+def append_image_grid(story,indexed_images,styles,prefix='Image'):
+    cells=[];continuations=[];column=(A4[0]-110)/2
+    for number,item in indexed_images:
+        img=evidence_image(item,compact=True)
+        if not img:raise ValueError('An evidence image is missing or unsupported.')
+        scale=min(1,(column-22)/img.drawWidth,190/img.drawHeight);img.drawWidth*=scale;img.drawHeight*=scale;img.hAlign='CENTER'
+        description=str(item.get('description') or '').strip();label=f'{prefix} {number}'
+        pre='' if re.match(r'^'+re.escape(prefix)+r'\s*'+str(number)+r'\b',description,re.I) else label+(' - ' if description else '')
+        marks=[dict(mark,start=mark['start']+len(pre),end=mark['end']+len(pre)) for mark in item.get('descriptionStyles') or []]
+        caption=paragraph(pre+description,styles['Caption'],marks)
+        if caption.wrap(column-12,10000)[1]>420:
+            parts=caption.split(column-12,420);caption=parts[0];continuations.extend([paragraph(label+' comment (continued)',styles['Heading3']),*parts[1:]])
+        cells.append([img,caption])
+    for start in range(0,len(cells),2):
+        row=cells[start:start+2];row+=['']*(2-len(row))
+        # Split between rows only: a photo and its caption must remain together.
+        story.append(Table([row],colWidths=[column]*2,hAlign='LEFT',style=[('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),6),('RIGHTPADDING',(0,0),(-1,-1),6),('TOPPADDING',(0,0),(-1,-1),4),('BOTTOMPADDING',(0,0),(-1,-1),8)]))
+    story.extend(continuations)
+
+def append_finding(story,e,styles):
+    evidence=e.get('observationImages') or ([dict(url=e.get('photoUrl'),dataUrl=e.get('photoDataUrl'),name=e.get('photoName'))] if e.get('photoUrl') or e.get('photoDataUrl') else [])
+    story.append(paragraph('Observations / Findings',styles['Heading3']));matched=set();offset=0
+    for line in str(e.get('finding') or 'Not recorded.').split('\n'):
+        marks=[dict(mark,start=max(0,mark['start']-offset),end=min(len(line),mark['end']-offset)) for mark in e.get('findingStyles') or []];offset+=len(line)+1
+        if not line.strip():continue
+        refs=image_references(line,len(evidence));point=paragraph(line,styles['Body'],marks)
+        if refs:point.keepWithNext=True
+        story.append(point)
+        if refs:append_image_grid(story,[(n,evidence[n-1]) for n in refs],styles);matched.update(refs)
+    extra=[(n,item) for n,item in enumerate(evidence,1) if n not in matched]
+    if extra:
+        heading=paragraph('Additional evidence',styles['Heading3']);heading.keepWithNext=True;story.append(heading);append_image_grid(story,extra,styles)
+    story.extend([paragraph('Impact',styles['Heading3']),paragraph(e.get('impact') or 'Not recorded.',styles['Body'],e.get('impactStyles'))])
+    src=e.get('sourceReport') or {};original_recommendation=src.get('originalRecommendation')
+    if original_recommendation or not e.get('actions'):
+        story.extend([paragraph('Recommendation',styles['Heading3']),paragraph(original_recommendation or e.get('recommendation') or 'Not recorded.',styles['Body'],e.get('recommendationStyles'))])
+    if src:
+        story.extend([paragraph('Original management response',styles['Heading3']),paragraph(src.get('managementResponse') or 'Not recorded.',styles['Body']),paragraph('Original timeline: '+str(src.get('timeline') or 'Not recorded.'),styles['Body'])])
+        for table in src.get('tables') or []:
+            rows=table.get('rows') or []
+            if not rows:continue
+            count=max(len(row) for row in rows);data=[[paragraph(cell,styles['Small']) for cell in row]+['']*(count-len(row)) for row in rows]
+            story.append(Table(data,colWidths=[(A4[0]-110)/count]*count,repeatRows=1,splitInRow=1,style=[('VALIGN',(0,0),(-1,-1),'TOP'),('GRID',(0,0),(-1,-1),.3,colors.HexColor('#ccd5cc'))]))
+    for n,a in enumerate(e.get('actions') or [],1):
+        story.extend([paragraph(f'Recommendation {n}',styles['Heading3']),paragraph(a.get('description'),styles['Body'],a.get('descriptionStyles')),paragraph('Responsible person: '+str(a.get('owner') or 'Not assigned')+' | Email: '+str(a.get('email') or 'Not assigned')+' | Due: '+str(a.get('dueDate') or 'Not set')+' | Status: '+str(a.get('status') or 'Open'),styles['Body'])])
+        for event in a.get('reopenHistory') or []:
+            before=event.get('from') or {};after=event.get('to') or {}
+            label='Automatically closed' if event.get('type')=='auto-closed' else 'Reopened / reassigned'
+            story.extend([paragraph(label+' | '+event.get('actor','')+' | '+event.get('at',''),styles['Heading3']),paragraph(event.get('reason'),styles['Body']),paragraph('Status: '+before.get('status','')+' to '+after.get('status','')+' | Assignee: '+before.get('owner','')+' to '+after.get('owner','')+' | Due: '+before.get('dueDate','')+' to '+after.get('dueDate',''),styles['Body'])])
+        for reply in a.get('responses') or []:
+            story.extend([paragraph('Corrective action by '+str(reply.get('author') or '')+' | '+str(reply.get('createdAt') or '')+' | Status: '+str(reply.get('status') or ''),styles['Heading3']),paragraph(reply.get('text'),styles['Body'],reply.get('textStyles'))])
+            if reply.get('dueDate'):story.append(paragraph('Follow-up due: '+reply['dueDate'],styles['Body']))
+            append_image_grid(story,list(enumerate(reply.get('images') or [],1)),styles,prefix='Response image')
+
+def page_range(start,end):return str(start) if start==end else f'{start} - {end}'
+
+def detailed_contents(sections,cover_count,shift,chart_count,company,year,draft,settings):
+    buffer=BytesIO();c=canvas.Canvas(buffer,pagesize=A4);width,height=A4;page=cover_count+1;y=height-126;links=[]
+    def start(continued=False):
+        furniture(c,width,height,company,year,draft,settings,page);c.setFillColor(INK);c.setFont('Helvetica-Bold',19)
+        c.drawString(55,height-82,'Detailed Table of Contents'+(' (continued)' if continued else ''))
+        if not continued:c.setFont('Helvetica',9);c.drawString(55,height-102,'Departments and finding sections - click a page range to open the section.')
+    def next_page():
+        nonlocal page,y
+        c.showPage();page+=1;y=height-115;start(True)
+    start();chart_start=cover_count+shift-chart_count+1
+    c.setFont('Helvetica-Bold',10);c.drawString(55,y,'Department risk summary');c.drawRightString(width-55,y,page_range(chart_start,chart_start+chart_count-1));links.append(dict(page=page,rect=[53,y-4,width-53,y+13],target=chart_start));y-=28
+    groups=OrderedDict()
+    for section in sections:groups.setdefault(section['department'],[]).append(section)
+    entry_style=ParagraphStyle(name='TOCEntry',fontName='Helvetica',fontSize=9.5,leading=12,textColor=INK)
+    for number,(department,items) in enumerate(groups.items(),1):
+        if y<125:next_page()
+        c.setFont('Helvetica-Bold',11);c.setFillColor(INK);c.drawString(55,y,f'{number}. {department}');c.drawRightString(width-55,y,page_range(items[0]['start']+shift,items[-1]['end']+shift))
+        links.append(dict(page=page,rect=[53,y-4,width-53,y+13],target=items[0]['start']+shift));y-=22
+        for index,item in enumerate(items,1):
+            label=f"{number}.{index}  {item['title']}";p=paragraph(label,entry_style);_,ph=p.wrap(width-200,1000)
+            if y-ph-9<65:next_page()
+            p.drawOn(c,70,y-ph+8);c.setFillColor(INK);c.setFont('Helvetica',9);c.drawRightString(width-55,y-ph+8,page_range(item['start']+shift,item['end']+shift))
+            if ph<=13:
+                used=c.stringWidth(label,'Helvetica',9.5);left=70+used+7;right=width-111
+                if left<right:c.setStrokeColor(colors.HexColor('#9eada0'));c.setDash(1,2);c.line(left,y+1,right,y+1);c.setDash()
+            links.append(dict(page=page,rect=[68,y-ph+4,width-53,y+12],target=item['start']+shift));y-=ph+9
+        y-=7
+    c.save();return buffer.getvalue(),links
+
+def risk_chart_pages(summary,company,year,draft,settings,first_page):
+    # Limit the number of departments per page to keep labels readable for any year.
+    positive=[g for g in summary['departments'] if g['total']]
+    chunks=[positive[i:i+10] for i in range(0,len(positive),10)] or [[]]
+    buffer=BytesIO();width,height=landscape(A4);c=canvas.Canvas(buffer,pagesize=(width,height));diagnostics=[]
+    for chunk_index,groups in enumerate(chunks):
+        furniture(c,width,height,company,year,draft,settings,first_page+chunk_index)
+        c.setFillColor(INK);c.setFont('Helvetica-Bold',19);c.drawString(55,height-80,'Overall Audit Findings - By Department')
+        risks=summary['risks'];risk_text=' / '.join(f'{risks.get(k,0)} {k}' for k in ['High','Medium','Low']+(['Critical'] if risks.get('Critical') else [])+(['Unrated'] if risks.get('Unrated') else []))
+        c.setFont('Helvetica',9);c.drawString(55,height-100,f"{summary['points']} numbered observation points | {len(summary['departments'])} departments | {risk_text}")
+        legend_x=61
+        for risk in RISK_ORDER:
+            if not any(g['highest']==risk for g in positive):continue
+            c.setFillColor(colors.HexColor(RISK_COLOURS[risk]));c.circle(legend_x+5,480,5,fill=1,stroke=0);c.setFillColor(INK);c.setFont('Helvetica',8);c.drawString(legend_x+15,477,risk);legend_x+=70
+        c.setStrokeColor(colors.HexColor('#7ebac2'));c.rect(55,124,732,333,fill=0,stroke=1);c.setFillColor(colors.HexColor('#aac7f6'));c.rect(55,432,732,25,fill=1,stroke=0)
+        c.setFillColor(colors.HexColor('#162e4c'));c.setFont('Helvetica-Bold',11);c.drawString(65,440,'Priority and numbered finding count'+(f' ({chunk_index+1}/{len(chunks)})' if len(chunks)>1 else ''))
+        x0,y0,x1,y1=120,166,770,414
+        c.setStrokeColor(colors.black);c.setLineWidth(1);c.line(x0,y0,x1,y0);c.line(x0,y0,x0,y1)
+        for x,y,angle in [(x1,y0,0),(x0,y1,90)]:
+            c.saveState();c.translate(x,y);c.rotate(angle);path=c.beginPath();path.moveTo(0,0);path.lineTo(-6,2.5);path.lineTo(-4,0);path.lineTo(-6,-2.5);path.close();c.setFillColor(colors.black);c.drawPath(path,fill=1,stroke=0);c.restoreState()
+        categories=['Low','Medium','High']+(['Critical'] if any(g['highest']=='Critical' for g in groups) else [])+(['Unrated'] if any(g['highest']=='Unrated' for g in groups) else [])
+        bucket={k:[g for g in groups if g['highest']==k] for k in categories};radius=21.0
+        def minimum_width(k):return max(75,len(bucket[k])*(2*radius+2))
+        while sum(minimum_width(k) for k in categories)>x1-x0:radius-=.5
+        minimums={k:minimum_width(k) for k in categories};extra=(x1-x0)-sum(minimums.values());weight=sum(len(v) for v in bucket.values()) or 1;cursor=x0;bands={}
+        for category in categories:
+            band_width=minimums[category]+extra*len(bucket[category])/weight;bands[category]=(cursor,cursor+band_width);cursor+=band_width
+        maximum=max([g['total'] for g in groups] or [1]);tick_max=10 if maximum<=10 else int(math.ceil(maximum/10)*10)
+        zero=y0+radius+7;step=(y1-radius-7-zero)/tick_max
+        c.setFont('Helvetica',8);c.setFillColor(colors.black)
+        for n in sorted(set([*range(0,tick_max+1,max(1,tick_max//7 if tick_max>10 else 2)),tick_max])):
+            c.drawRightString(x0-6,zero+n*step-2,str(n))
+        for category,(left,right) in bands.items():c.drawCentredString((left+right)/2,153,category)
+        c.drawCentredString((x0+x1)/2,140,'Highest recorded priority of the department')
+        c.saveState();c.translate(83,290);c.rotate(90);c.drawCentredString(0,0,'Numbered observation / finding points');c.restoreState()
+        c.setStrokeColor(colors.HexColor('#8c8c8c'));c.setDash(3,3);c.line(x0,zero+tick_max/2*step,x1,zero+tick_max/2*step)
+        if 'High' in bands:c.line(bands['High'][0],y0,bands['High'][0],y1)
+        c.setDash();positions=[]
+        for category,items in bucket.items():
+            left,right=bands[category]
+            for i,g in enumerate(items):
+                cx=left+(i+.5)*(right-left)/len(items);cy=zero+g['total']*step;r=radius
+                if not (cx-r-.3>=x0+5 and cx+r+.3<=x1-5 and cy-r-.3>=y0+5 and cy+r+.3<=y1-5):raise ValueError('Bubble extends outside chart bounds')
+                positions.append(dict(department=g['department'],x=cx,y=cy,r=r));base=colors.HexColor(RISK_COLOURS[category])
+                c.saveState();path=c.beginPath();path.circle(cx,cy,r);c.clipPath(path,stroke=0);c.radialGradient(cx-r*.22,cy+r*.25,r*1.45,[colors.white,base],[0,1],True);c.restoreState();c.setStrokeColor(base);c.setLineWidth(.6);c.circle(cx,cy,r,fill=0,stroke=1)
+                lines=textwrap.wrap(g['department'],width=12,max_lines=2,placeholder='...')+[f"{g['total']} findings",f"{g['risks'].get('High',0)} High"]
+                c.setFillColor(colors.black);c.setFont('Helvetica-Bold',6.8)
+                for j,line in enumerate(lines):c.drawCentredString(cx,cy+(len(lines)-1)*4-j*8-2,line)
+        for i,a in enumerate(positions):
+            for b in positions[i+1:]:
+                if math.hypot(a['x']-b['x'],a['y']-b['y'])<a['r']+b['r']+1:raise ValueError('Overlapping risk bubbles')
+        if not groups:c.setFillColor(INK);c.setFont('Helvetica',11);c.drawCentredString((x0+x1)/2,290,'No numbered observation points in this report.')
+        c.setFillColor(INK);c.setFont('Helvetica',8)
+        c.drawString(55,96,f"Counts use numbered points in Observations / Findings, including restarted lists. {summary['unnumbered']} unnumbered observation section(s) excluded.")
+        c.drawString(55,81,f"Each point inherits its section's priority. {summary['sections']} saved sections are not counted as {summary['sections']} findings.")
+        c.drawString(55,66,'Colour and horizontal band show the highest priority; each bubble also states the number of High-priority points.')
+        diagnostics.extend(positions);c.showPage()
+    c.save();return buffer.getvalue(),diagnostics
+
 def build(payload):
     draft=payload.get('draftReport') is True
-    report=None if draft else payload.get('sourceReport');entries=payload['entries'];settings=payload.get('reportSettings') or {}
-    if draft:entries=sorted(entries,key=lambda e:((e.get('department') or 'Unassigned').casefold(),e.get('capturedAt') or '',e.get('id') or ''))
-    imported=[];expected=set();reader=None;original=None
-    if report:
-        year=report['year'];source=Path(payload['sourceDirectory'])/'original.pdf';original=source.read_bytes()
-        if hashlib.sha256(original).hexdigest()!=report['sha256']:raise ValueError('Source PDF checksum mismatch')
-        reader=PdfReader(BytesIO(original))
-        if len(reader.pages)!=report['pageCount']:raise ValueError('Source PDF page count mismatch')
-        imported=[e for e in entries if (e.get('sourceReport') or {}).get('sha256')==report['sha256']]
-        expected={f'oban_{year}_issue_{i:02d}' for i in range(1,report['issueCount']+1)}
-        if {e['id'] for e in imported}!=expected or len(imported)!=len(expected):raise ValueError('Imported report sections are missing or duplicated')
-        for e in imported:
-            baseline=[e.get('department'),e.get('priority'),e.get('finding'),e.get('impact'),e['sourceReport'].get('originalRecommendation'),e['sourceReport'].get('managementResponse')]
-            digest=hashlib.sha256(json.dumps(baseline,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
-            if digest!=report['sectionHashes'][e['id']]:raise ValueError('Imported narrative differs from the verified source: '+e['id'])
-    additional=[e for e in entries if e['id'] not in expected]
-    tracked=[e for e in imported if e.get('actions')]
-    # Byte-identical baseline when no post-import updates exist.
-    if report and not additional and not tracked:return original
-    width=float(reader.pages[0].mediabox.width) if reader else 595.28; height=float(reader.pages[0].mediabox.height) if reader else 841.89
-    styles=getSampleStyleSheet();styles.add(ParagraphStyle(name='AuditBody',fontName='Helvetica',fontSize=10,leading=14,spaceAfter=9,textColor=colors.HexColor('#193d2d')))
-    title='Current findings and corrective-action follow-up' if report else settings.get('auditReportTitle','Audit report')
-    company=report['companyName'] if report else payload.get('auditEntity',settings.get('auditClientName',''))
-    story=[paragraph(('DRAFT — ' if draft else '')+title,styles['Title']),paragraph(company,styles['Heading2'])]
-    if draft:story.append(paragraph('FOR REVIEW ONLY — Not finalized. Grouped by department. Incomplete fields are shown as Not recorded.',styles['AuditBody']))
-    if report:story.append(paragraph('The preceding pages preserve the original issued audit report. This appendix contains subsequent records and workflow updates from the Audit webapp.',styles['AuditBody']))
-    else:
-        story.append(paragraph((settings.get('auditConfidentiality') or 'Private & Confidential')+' | '+str(len(entries))+' findings',styles['AuditBody']))
-        for label,key in [('Location','auditLocation'),('Prepared by','auditPreparedBy'),('Period start','auditPeriodStart'),('Period end','auditPeriodEnd'),('Issue date','auditIssueDate')]:
-            if settings.get(key) and (not draft or key!='auditIssueDate'):story.append(paragraph(label+': '+settings[key],styles['AuditBody']))
-
-    if draft:
-        story.insert(0,Spacer(1,145))
-        toc=TableOfContents()
-        story.extend([PageBreak(),paragraph('Table of Contents',styles['Title']),toc])
-    class DraftDocument(SimpleDocTemplate):
+    entries=[e for e in payload.get('entries',[]) if (e.get('status')=='Draft')==draft]
+    if not entries:raise ValueError('No findings in the selected report mode.')
+    year=annual_year(payload,entries);settings=payload.get('reportSettings') or {};company=str(payload.get('auditEntity') or settings.get('auditClientName') or 'Audit')
+    if any(e.get('entity') and e['entity']!=company for e in entries):raise ValueError('Export one company at a time.')
+    source_integrity(payload,entries)
+    entries=sorted(entries,key=lambda e:((e.get('department') or 'Unassigned').casefold(),e.get('capturedAt') or '',e.get('id') or ''))
+    summary=report_summary(entries)
+    styles=getSampleStyleSheet();styles.add(ParagraphStyle(name='Body',fontName='Helvetica',fontSize=10,leading=14,spaceAfter=9,textColor=INK));styles.add(ParagraphStyle(name='Caption',fontName='Helvetica',fontSize=9,leading=12,spaceAfter=8,textColor=INK,alignment=1));styles.add(ParagraphStyle(name='Small',fontName='Helvetica',fontSize=8,leading=10,spaceAfter=5,textColor=INK))
+    title=re.sub(r'\b20\d{2}\b',year,str(settings.get('auditReportTitle') or f'{year} Internal Audit Report'))
+    story=[Spacer(1,145),paragraph(('DRAFT - ' if draft else '')+title,styles['Title']),paragraph(company,styles['Heading2']),paragraph(f'Report year: {year}',styles['Body']),paragraph('FOR REVIEW ONLY - Not finalised.' if draft else 'Finalised findings - draft observations excluded.',styles['Body']),paragraph(f"{summary['points']} numbered finding points | {summary['sections']} saved sections | {len(summary['departments'])} departments",styles['Body'])]
+    for label,key in [('Location','auditLocation'),('Prepared by','auditPreparedBy'),('Period start','auditPeriodStart'),('Period end','auditPeriodEnd'),('Issue date','auditIssueDate')]:
+        if settings.get(key) and (not draft or key!='auditIssueDate'):story.append(paragraph(label+': '+str(settings[key]),styles['Body']))
+    previous=None
+    for index,e in enumerate(entries,1):
+        story.append(PageBreak());department=e.get('department') or 'Unassigned'
+        if department!=previous:story.append(paragraph(department,styles['Title']));previous=department
+        heading=paragraph(('Draft finding ' if draft else 'Finding ')+str(index)+' | Priority: '+str(e.get('priority') or 'Unrated'),styles['Heading2']);heading.section_info=dict(id=str(e.get('id') or index),department=department,title=section_title(e),index=index);story.append(heading)
+        story.extend([paragraph(section_title(e),styles['Heading3']),paragraph('Company: '+company,styles['Body'])]);append_finding(story,e,styles)
+    class AnnualDocument(SimpleDocTemplate):
         def afterFlowable(self,flowable):
-            if hasattr(flowable,'department_heading'):
-                label,key=flowable.department_heading
-                self.canv.bookmarkPage(key)
-                self.notify('TOCEntry',(0,label,self.page,key))
-    previous_department=None
-    for issue_number,e in enumerate(additional+tracked,1):
-        department=e.get('department') or 'Unassigned'
-        if draft:
-            story.append(PageBreak())
-        if draft and department!=previous_department:
-            heading=paragraph(department,styles['Title'])
-            heading.department_heading=(html.escape(department),f'department-{issue_number}')
-            story.append(heading);previous_department=department
-        if draft:story.append(paragraph('Draft finding '+str(issue_number)+' | Priority: '+str(e.get('priority') or 'Not recorded'),styles['Heading2']))
-        story.extend([Spacer(1,14),paragraph(e.get('reference') or e.get('department'),styles['Heading2'])])
-        evidence=e.get('observationImages') or ([{'url':e.get('photoUrl'),'dataUrl':e.get('photoDataUrl'),'name':e.get('photoName')}] if e.get('photoUrl') or e.get('photoDataUrl') else [])
-        matched=set()
-        if e in additional:
-            for title,key in [('Company','entity'),('Observations / Findings','finding'),('Impact','impact'),('Recommendation','recommendation'),('Status','status')]:
-                if draft and (key=='status' or (key=='recommendation' and e.get('actions'))):continue
-                story.append(paragraph(title,styles['Heading3']))
-                if draft and key=='finding' and evidence and e.get(key):
-                    rows=[[paragraph('Finding point',styles['Heading3']),paragraph('Matching evidence',styles['Heading3'])]]
-                    offset=0
-                    for line in e[key].split('\n'):
-                        marks=[dict(mark,start=max(0,mark['start']-offset),end=min(len(line),mark['end']-offset)) for mark in e.get('findingStyles') or []]
-                        offset+=len(line)+1
-                        if not line.strip():continue
-                        numbers=[]
-                        for ref in re.findall(r'\bimages?\s*#?\s*(\d+(?:\s*(?:[,/&–—-]|and|to)\s*#?\s*\d+)*)',line,re.I):
-                            for part in re.split(r'[,/&]|\band\b',ref):
-                                bounds=[int(n) for n in re.findall(r'\d+',part)]
-                                if bounds:
-                                    numbers.extend(range(max(1,bounds[0]),min(len(evidence),bounds[-1])+1))
-                        images=[]
-                        for number in dict.fromkeys(numbers):
-                            item=evidence[number-1]
-                            img=evidence_image(item,compact=True)
-                            if img:
-                                scale=min(1,185/img.drawWidth,165/img.drawHeight)
-                                img.drawWidth*=scale;img.drawHeight*=scale
-                                images.extend([img,paragraph(f'Image {number}',styles['AuditBody'])])
-                                matched.add(number)
-                        rows.append([paragraph(line,styles['AuditBody'],marks),images or ''])
-                    story.append(Table(rows,colWidths=[(width-122)*.58,(width-122)*.42],repeatRows=1,splitInRow=1,style=[('VALIGN',(0,0),(-1,-1),'TOP'),('GRID',(0,0),(-1,-1),.35,colors.HexColor('#cccccc')),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#eeeeee'))]))
-                    continue
-                if key=='recommendation' and e.get('actions'):
-                    for action in e['actions']:story.append(paragraph(action.get('description'),styles['AuditBody'],action.get('descriptionStyles')))
-                else:story.append(paragraph(e.get(key),styles['AuditBody'],e.get(key+'Styles')))
-        else:story.append(paragraph('Original source issue '+str(e['sourceReport']['issue'])+'; pages '+', '.join(map(str,e['sourceReport']['pages'])),styles['AuditBody']))
-        if e in additional:
-            photos=[]
-            for number,item in enumerate(evidence,1):
-                if number in matched:continue
-                img=evidence_image(item,compact=draft)
-                if img:
-                    caption=paragraph(item.get('description') or item.get('name') or 'Evidence',styles['AuditBody'],item.get('descriptionStyles'))
-                    if draft:
-                        scale=min(1,225/img.drawWidth,205/img.drawHeight)
-                        img.drawWidth*=scale
-                        img.drawHeight*=scale
-                        photos.append([img,caption])
-                    else:
-                        story.extend([img,caption])
-            for start in range(0,len(photos),6):
-                cells=photos[start:start+6]
-                cells += ['']*(6-len(cells))
-                story.extend([PageBreak(),Table([cells[:2],cells[2:4],cells[4:]],colWidths=[(width-122)/2]*2,style=[('VALIGN',(0,0),(-1,-1),'TOP')])])
-        for n,a in enumerate(e.get('actions',[]),1):
-            story.extend([paragraph('Recommendation '+str(n),styles['Heading3']),paragraph(a.get('description'),styles['AuditBody'],a.get('descriptionStyles')),paragraph('Responsible person: '+a.get('owner','')+' | Email: '+a.get('email','')+' | Due: '+a.get('dueDate','')+' | Status: '+a.get('status',''),styles['AuditBody'])])
-            for event in a.get('reopenHistory') or []:
-                label='Automatically closed' if event.get('type')=='auto-closed' else 'Reopened / reassigned'
-                before=event.get('from') or {};after=event.get('to') or {}
-                story.append(paragraph(label+' | '+event.get('actor','')+' | '+event.get('at',''),styles['Heading3']))
-                story.append(paragraph(event.get('reason',''),styles['AuditBody']))
-                story.append(paragraph('Status: '+before.get('status','')+' to '+after.get('status','')+' | Assignee: '+before.get('owner','')+' to '+after.get('owner','')+' | Due: '+before.get('dueDate','')+' to '+after.get('dueDate',''),styles['AuditBody']))
-            for r in a.get('responses',[]):
-                story.extend([paragraph('Corrective action by '+r.get('author','')+' | '+r.get('createdAt','')+' | Status: '+r.get('status','')+' | Follow-up due: '+r.get('dueDate',''),styles['Heading3']),paragraph(r.get('text'),styles['AuditBody'],r.get('textStyles'))])
-                for item in r.get('images',[]):
-                    img=evidence_image(item,compact=draft)
-                    if img:story.extend([img,paragraph(item.get('description') or item.get('name') or 'Action evidence',styles['AuditBody'])])
-    logo=next((p for p in (Path(__file__).resolve().parent/'public/agrinexus-logo.jpeg',Path(__file__).resolve().parent.parent/'public/agrinexus-logo.jpeg',Path.cwd()/'public/agrinexus-logo.jpeg') if p.is_file()),None)
-    def page_footer(c,doc):
-        if not draft:return
-        c.saveState()
-        if doc.page==1:
-            c.setFillColor(colors.HexColor('#eeeeee'));c.rect(0,0,38,height,stroke=0,fill=1)
-            c.setFillColor(colors.HexColor('#c94d4a'));c.rect(55,height-178,88,46,stroke=0,fill=1)
-            c.setFillColor(colors.white);c.setFont('Helvetica-Bold',16);c.drawCentredString(99,height-162,'DRAFT')
-        c.setFillColor(colors.HexColor('#333333'));c.setFont('Helvetica-Oblique',9)
-        c.drawString(55,height-34,company)
-        c.drawRightString(width-88,height-34,settings.get('auditConfidentiality') or 'Private & Confidential')
-        c.setStrokeColor(colors.HexColor('#555555'))
-        c.line(55,height-45,width-55,height-45)
-        c.line(55,43,width-55,43)
-        if logo:
-            c.drawImage(str(logo),width-78,height-40,23,23,mask='auto',preserveAspectRatio=True)
-            c.drawImage(str(logo),55,13,22,22,mask='auto',preserveAspectRatio=True)
-        c.setFillColor(colors.HexColor('#9e3734'));c.setFont('Helvetica-Bold',9)
-        c.drawCentredString(width/2,25,'DRAFT — FOR REVIEW ONLY')
-        c.drawRightString(width-55,25,str(doc.page))
-        c.restoreState()
-    buffer=BytesIO()
-    doc=(DraftDocument if draft else SimpleDocTemplate)(buffer,pagesize=(width,height),leftMargin=55,rightMargin=55,topMargin=55,bottomMargin=55)
-    if draft:
-        doc.multiBuild(story,onFirstPage=page_footer,onLaterPages=page_footer)
-        return buffer.getvalue()
-    else:doc.build(story)
-    writer=PdfWriter();
-    if reader:writer.append(reader)
-    writer.append(PdfReader(BytesIO(buffer.getvalue())))
+            if hasattr(flowable,'section_info'):self.sections.append({**flowable.section_info,'start':self.page})
+    body=BytesIO();doc=AnnualDocument(body,pagesize=A4,leftMargin=55,rightMargin=55,topMargin=55,bottomMargin=55);doc.sections=[]
+    def footer(c,document):
+        furniture(c,A4[0],A4[1],company,year,draft,settings)
+        if document.page==1:
+            c.saveState();c.setFillColor(colors.HexColor('#eeeeee'));c.rect(0,0,38,A4[1],stroke=0,fill=1);c.setFillColor(colors.HexColor('#c94d4a') if draft else INK);c.rect(55,A4[1]-178,88,46,stroke=0,fill=1);c.setFillColor(colors.white);c.setFont('Helvetica-Bold',16);c.drawCentredString(99,A4[1]-162,'DRAFT' if draft else 'FINAL');c.restoreState()
+    doc.build(story,onFirstPage=footer,onLaterPages=footer);body_reader=PdfReader(BytesIO(body.getvalue()));sections=doc.sections;cover_count=sections[0]['start']-1
+    for i,section in enumerate(sections):section['end']=sections[i+1]['start']-1 if i+1<len(sections) else len(body_reader.pages)
+    chart_count=max(1,math.ceil(sum(bool(g['total']) for g in summary['departments'])/10));toc_count=1
+    for _ in range(8):
+        shift=toc_count+chart_count;toc,links=detailed_contents(sections,cover_count,shift,chart_count,company,year,draft,settings);new_count=len(PdfReader(BytesIO(toc)).pages)
+        if new_count==toc_count:break
+        toc_count=new_count
+    else:raise ValueError('Contents pagination did not converge')
+    charts,diagnostics=risk_chart_pages(summary,company,year,draft,settings,cover_count+toc_count+1)
+    writer=PdfWriter()
+    def add_body(page):
+        writer.add_page(page);number=BytesIO();c=canvas.Canvas(number,pagesize=A4);c.setFillColor(colors.HexColor('#b7433d') if draft else INK);c.setFont('Helvetica-Bold',9);c.drawRightString(A4[0]-55,25,str(len(writer.pages)));c.save();writer.pages[-1].merge_page(PdfReader(BytesIO(number.getvalue())).pages[0])
+    for page in body_reader.pages[:cover_count]:add_body(page)
+    writer.append(PdfReader(BytesIO(toc)),import_outline=False);writer.append(PdfReader(BytesIO(charts)),import_outline=False)
+    for page in body_reader.pages[cover_count:]:add_body(page)
+    for link in links:writer.add_annotation(link['page']-1,Link(rect=link['rect'],target_page_index=link['target']-1,fit=Fit.fit()))
+    parents={}
+    for section in sections:
+        department=section['department'];target=section['start']+shift-1
+        if department not in parents:parents[department]=writer.add_outline_item(department,target)
+        writer.add_outline_item(section['title'],target,parent=parents[department])
+    writer.add_outline_item('Department risk summary',cover_count+toc_count)
+    writer.add_metadata({'/Title':f"{company} - {year} {'Draft' if draft else 'Finalised'} Audit Report",'/Subject':'Numbered observation points; detailed contents; department risk summary','/AuditReportYear':year,'/AuditReportMode':'draft' if draft else 'final','/AuditNumberedPoints':str(summary['points']),'/AuditSections':str(len(sections)),'/AuditChartPages':str(chart_count)})
     result=BytesIO();writer.write(result);return result.getvalue()
 
 if __name__=='__main__':sys.stdout.buffer.write(build(json.loads(sys.stdin.read())))

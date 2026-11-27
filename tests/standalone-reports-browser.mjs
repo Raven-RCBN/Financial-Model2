@@ -1,3 +1,4 @@
+import {execFileSync} from 'node:child_process';
 // Isolated imported-report fixture only. Credentials are synthetic; never run against production.
 import assert from 'node:assert/strict';import fs from 'node:fs';import crypto from 'node:crypto';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
@@ -12,7 +13,8 @@ try{
  assert.equal(await page.locator('#auditEntity').inputValue(),company);
  for(const year of ['2024','2025']){
   const response=await context.request.get(base+api+'audit-entries?auditYear='+year+'&pageSize=5&company='+encodeURIComponent(company));const list=await response.json();assert.equal(list.total,22);assert.equal(list.items.length,5);assert.equal(list.summary.total,22);assert(list.items.every(e=>e.entity===company&&e.sourceReport));
-  const pdf=await context.request.post(base+api+'audit-pdf',{data:{auditYear:year,auditEntity:company}});assert.equal(pdf.status(),200);const bytes=await pdf.body();assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'),pkg.reports[year].sha256);
+  const pdf=await context.request.post(base+api+'audit-pdf',{data:{auditYear:year,auditEntity:company}});assert.equal(pdf.status(),200);const bytes=await pdf.body();const info=JSON.parse(execFileSync(process.env.PYTHON||'python3',['-c',"import sys,io,json;from pypdf import PdfReader;r=PdfReader(io.BytesIO(sys.stdin.buffer.read()));print(json.dumps({'year':r.metadata['/AuditReportYear'],'mode':r.metadata['/AuditReportMode'],'text':'\\n'.join(p.extract_text() for p in r.pages)}))"],{input:bytes}));assert.equal(info.year,year);assert.equal(info.mode,'final');assert(info.text.includes('Detailed Table of Contents'));assert(info.text.includes('Overall Audit Findings'));
+  const archived=await context.request.get(base+api+'audit-source-report?auditYear='+year+'&company='+encodeURIComponent(company));assert.equal(archived.status(),200);assert.equal(crypto.createHash('sha256').update(await archived.body()).digest('hex'),pkg.reports[year].sha256);
   fs.writeFileSync(process.env.REPORT_OUTPUT_DIR+'/OBAN-Audit-Report-'+year+'.pdf',bytes);
  }
  await page.locator('[data-audit-panel=report]').click();await page.locator('.audit-finding-card').first().waitFor();assert.equal(await page.locator('iframe').count(),0);assert.equal(await page.getByRole('link',{name:/original report/i}).count(),0);
@@ -39,5 +41,5 @@ try{
  assert.equal((await requester.request.post(base+api+'audit-source-import',{data:{packageName:'oban-report-import-20261006'}})).status(),403);
  assert.equal((await requester.request.put(base+api+'audit-settings',{data:{}})).status(),403);
  assert.deepEqual(errors,[]);
- console.log('PASS:44 sections; both PDFs byte-identical to55/107-page originals; company isolation; full-summary pagination; original responses/tables; follow-up appendix; source protection and admin restrictions.');
+ console.log('PASS:44 sections; annual final exports formatted consistently; archived source PDFs byte-identical to originals; company isolation; full-summary pagination; original responses/tables; follow-up appendix; source protection and admin restrictions.');
 }finally{await browser.close();}
