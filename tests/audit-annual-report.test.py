@@ -78,6 +78,26 @@ class AnnualReportTests(unittest.TestCase):
      story=[];r.append_image_grid(story,list(enumerate([photo() for _ in range(count)],1)),styles)
      self.assertEqual(story[-1].hAlign,'CENTER');self.assertEqual(len(story[-1]._colWidths),1)
      if count==3:self.assertEqual(len(story[0]._colWidths),2)
+ def test_rendered_photo_centres_match_caption_centres(self):
+    import pdfplumber
+    for count in [1,2,3]:
+     entry=row(1);entry['finding']='1. Evidence (Images '+', '.join(str(i) for i in range(1,count+1))+').'
+     entry['observationImages']=[photo('') for _ in range(count)]
+     # Portrait images expose the default LEFT table-cell alignment clearly.
+     data=io.BytesIO();Image.new('RGB',(160,500),'#648e6b').save(data,format='PNG')
+     for image in entry['observationImages']:image['dataUrl']='data:image/png;base64,'+base64.b64encode(data.getvalue()).decode()
+     raw=r.build(dict(entries=[entry],draftReport=True,reportYear='2026',auditEntity='Synthetic Estate'))
+     checked=0
+     with pdfplumber.open(io.BytesIO(raw)) as pdf:
+      for page in pdf.pages:
+       images=[i for i in page.images if i['height']>100]
+       words=page.extract_words()
+       for image in images:
+        labels=[w for w in words if w['text']=='Image' and 0<=w['top']-image['bottom']<20 and image['x0']-100<w['x0']<image['x1']+100]
+        self.assertEqual(len(labels),1)
+        label=labels[0];number=next(w for w in words if abs(w['top']-label['top'])<1 and 0<w['x0']-label['x1']<8)
+        self.assertAlmostEqual((image['x0']+image['x1'])/2,(label['x0']+number['x1'])/2,delta=.2);checked+=1
+     self.assertEqual(checked,count)
  def test_imported_narrative_regenerated_without_modifying_original_pdf(self):
     with tempfile.TemporaryDirectory() as folder:
      writer=PdfWriter();writer.add_blank_page(width=595,height=842);original=Path(folder)/'original.pdf'

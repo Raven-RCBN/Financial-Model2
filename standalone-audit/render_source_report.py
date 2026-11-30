@@ -151,7 +151,7 @@ def append_image_grid(story,indexed_images,styles,prefix='Image'):
     for start in range(0,len(cells),2):
         row=cells[start:start+2]
         # Split between rows only: a photo and its caption must remain together.
-        story.append(Table([row],colWidths=[column]*len(row),hAlign='CENTER',style=[('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),6),('RIGHTPADDING',(0,0),(-1,-1),6),('TOPPADDING',(0,0),(-1,-1),4),('BOTTOMPADDING',(0,0),(-1,-1),8)]))
+        story.append(Table([row],colWidths=[column]*len(row),hAlign='CENTER',style=[('ALIGN',(0,0),(-1,-1),'CENTER'),('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),6),('RIGHTPADDING',(0,0),(-1,-1),6),('TOPPADDING',(0,0),(-1,-1),4),('BOTTOMPADDING',(0,0),(-1,-1),8)]))
     story.extend(continuations)
 
 def append_finding(story,e,styles):
