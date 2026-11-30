@@ -43,8 +43,8 @@ class AnnualReportTests(unittest.TestCase):
       dest=annotation.get_object().get('/Dest')
       if dest:
        ref=dest[0];idx=ref if isinstance(ref,int) else next(i for i,p in enumerate(pdf.pages) if p.indirect_reference==ref);targets.append(idx)
-    self.assertEqual(len(targets),6) # Two departments + three sections + risk summary.
-    self.assertTrue(set(starts.values()).issubset(targets));self.assertLess(t.index('Accounts'),t.index('Security'))
+    self.assertEqual(len(targets),3) # Two department/area groups + risk summary.
+    self.assertTrue(set(targets).intersection(starts.values()));self.assertLess(t.index('Accounts'),t.index('Security'))
  def test_photos_comments_responses_and_reopening_history_preserved(self):
     entry=row(1,status='Open');entry['actions']=[dict(id='a',description='Complete repair',owner='Tester',status='Open',reopenHistory=[{'type':'reopened','actor':'milo','at':'2026-11-27','reason':'HISTORY_REASON','from':{'status':'Closed','owner':'Original','dueDate':'2026-01-01'},'to':{'status':'Open','owner':'Tester','dueDate':'2027-01-01'}}],responses=[dict(author='Tester',text='RESPONSE_TEXT',images=[photo('RESPONSE_IMAGE_COMMENT')])])]
     pdf=render([entry],False);t=text(pdf)
@@ -55,11 +55,29 @@ class AnnualReportTests(unittest.TestCase):
     pdf=render([entry]);t=text(pdf)
     for n in range(1,13):self.assertIn(f'CAPTION_{n}',t)
     self.assertNotIn('Matching evidence',t)
- def test_chart_bounds_collisions_multiple_pages_and_counts(self):
+ def test_chart_bounds_collisions_single_page_and_counts(self):
     entries=[dict(department=f'Dept {i:02}',finding='\n'.join(f'{n}. Point' for n in range(1,i+2)),priority=['Low','Medium','High','Critical'][i%4]) for i in range(24)]
     summary=r.report_summary(entries);raw,positions=r.risk_chart_pages(summary,'Synthetic','2027',True,{},2)
-    self.assertEqual(len(PdfReader(io.BytesIO(raw)).pages),3);self.assertEqual(len(positions),24)
+    self.assertEqual(len(PdfReader(io.BytesIO(raw)).pages),1);self.assertEqual(len(positions),24)
     self.assertEqual(sum(g['total'] for g in summary['departments']),sum(range(1,25)))
+ def test_contents_group_department_and_area_without_finding_titles(self):
+    rows=[row(1,'Accounts',area='Finance'),row(2,'Accounts',area='Store'),row(3,'Accounts',area='Finance')]
+    pdf=render(rows);toc='\n'.join(p.extract_text() for p in pdf.pages if 'Detailed Table of Contents' in p.extract_text())
+    self.assertEqual(toc.count('Accounts - Finance'),1);self.assertEqual(toc.count('Accounts - Store'),1)
+    self.assertNotIn('First observation',toc);self.assertEqual(sum(len(p.get('/Annots',[])) for p in pdf.pages),3)
+ def test_eleven_departments_chart_stays_one_page_in_both_modes(self):
+    for draft in [True,False]:
+     pdf=render([row(i,f'Department {i}',status='Draft' if draft else 'Open') for i in range(11)],draft)
+     self.assertEqual(pdf.metadata['/AuditChartPages'],'1')
+     chart=[p for p in pdf.pages if 'Overall Audit Findings' in p.extract_text()]
+     self.assertEqual(len(chart),1)
+     for i in range(11):self.assertIn(f'Department {i}',' '.join(chart[0].extract_text().split()))
+ def test_single_photo_and_odd_last_photo_are_centred(self):
+    styles=r.getSampleStyleSheet();styles.add(r.ParagraphStyle(name='Caption',alignment=1))
+    for count in [1,3]:
+     story=[];r.append_image_grid(story,list(enumerate([photo() for _ in range(count)],1)),styles)
+     self.assertEqual(story[-1].hAlign,'CENTER');self.assertEqual(len(story[-1]._colWidths),1)
+     if count==3:self.assertEqual(len(story[0]._colWidths),2)
  def test_imported_narrative_regenerated_without_modifying_original_pdf(self):
     with tempfile.TemporaryDirectory() as folder:
      writer=PdfWriter();writer.add_blank_page(width=595,height=842);original=Path(folder)/'original.pdf'

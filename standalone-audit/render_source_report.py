@@ -149,9 +149,9 @@ def append_image_grid(story,indexed_images,styles,prefix='Image'):
             parts=caption.split(column-12,420);caption=parts[0];continuations.extend([paragraph(label+' comment (continued)',styles['Heading3']),*parts[1:]])
         cells.append([img,caption])
     for start in range(0,len(cells),2):
-        row=cells[start:start+2];row+=['']*(2-len(row))
+        row=cells[start:start+2]
         # Split between rows only: a photo and its caption must remain together.
-        story.append(Table([row],colWidths=[column]*2,hAlign='LEFT',style=[('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),6),('RIGHTPADDING',(0,0),(-1,-1),6),('TOPPADDING',(0,0),(-1,-1),4),('BOTTOMPADDING',(0,0),(-1,-1),8)]))
+        story.append(Table([row],colWidths=[column]*len(row),hAlign='CENTER',style=[('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),6),('RIGHTPADDING',(0,0),(-1,-1),6),('TOPPADDING',(0,0),(-1,-1),4),('BOTTOMPADDING',(0,0),(-1,-1),8)]))
     story.extend(continuations)
 
 def append_finding(story,e,styles):
@@ -196,34 +196,34 @@ def detailed_contents(sections,cover_count,shift,chart_count,company,year,draft,
     def start(continued=False):
         furniture(c,width,height,company,year,draft,settings,page);c.setFillColor(INK);c.setFont('Helvetica-Bold',19)
         c.drawString(55,height-82,'Detailed Table of Contents'+(' (continued)' if continued else ''))
-        if not continued:c.setFont('Helvetica',9);c.drawString(55,height-102,'Departments and finding sections - click a page range to open the section.')
+        if not continued:c.setFont('Helvetica',9);c.drawString(55,height-102,'Departments and audit areas - click a page range to open the section.')
     def next_page():
         nonlocal page,y
         c.showPage();page+=1;y=height-115;start(True)
     start();chart_start=cover_count+shift-chart_count+1
     c.setFont('Helvetica-Bold',10);c.drawString(55,y,'Department risk summary');c.drawRightString(width-55,y,page_range(chart_start,chart_start+chart_count-1));links.append(dict(page=page,rect=[53,y-4,width-53,y+13],target=chart_start));y-=28
     groups=OrderedDict()
-    for section in sections:groups.setdefault(section['department'],[]).append(section)
-    entry_style=ParagraphStyle(name='TOCEntry',fontName='Helvetica',fontSize=9.5,leading=12,textColor=INK)
-    for number,(department,items) in enumerate(groups.items(),1):
-        if y<125:next_page()
-        c.setFont('Helvetica-Bold',11);c.setFillColor(INK);c.drawString(55,y,f'{number}. {department}');c.drawRightString(width-55,y,page_range(items[0]['start']+shift,items[-1]['end']+shift))
-        links.append(dict(page=page,rect=[53,y-4,width-53,y+13],target=items[0]['start']+shift));y-=22
-        for index,item in enumerate(items,1):
-            label=f"{number}.{index}  {item['title']}";p=paragraph(label,entry_style);_,ph=p.wrap(width-200,1000)
-            if y-ph-9<65:next_page()
-            p.drawOn(c,70,y-ph+8);c.setFillColor(INK);c.setFont('Helvetica',9);c.drawRightString(width-55,y-ph+8,page_range(item['start']+shift,item['end']+shift))
-            if ph<=13:
-                used=c.stringWidth(label,'Helvetica',9.5);left=70+used+7;right=width-111
-                if left<right:c.setStrokeColor(colors.HexColor('#9eada0'));c.setDash(1,2);c.line(left,y+1,right,y+1);c.setDash()
-            links.append(dict(page=page,rect=[68,y-ph+4,width-53,y+12],target=item['start']+shift));y-=ph+9
-        y-=7
+    for section in sections:
+        key=(section['department'],section['area'])
+        groups.setdefault(key,[]).append(section)
+    for number,((department,area),items) in enumerate(groups.items(),1):
+        if y<90:next_page()
+        display_area=re.sub(r'^'+re.escape(department)+r'\s*[-–:]\s*','',area,flags=re.I)
+        label=f'{number}. {department}'+(' - '+display_area if display_area and display_area.casefold()!=department.casefold() else '')
+        # Keep one line per department/area, reserving the right edge for page ranges.
+        font_size=10
+        while c.stringWidth(label,'Helvetica',font_size)>width-210 and font_size>6:font_size-=.25
+        c.setFont('Helvetica',font_size);c.setFillColor(INK);c.drawString(55,y,label)
+        c.setFont('Helvetica',10);c.drawRightString(width-55,y,page_range(items[0]['start']+shift,items[-1]['end']+shift))
+        left=55+c.stringWidth(label,'Helvetica',font_size)+7;right=width-115
+        if left<right:c.setStrokeColor(colors.HexColor('#9eada0'));c.setDash(1,2);c.line(left,y+1,right,y+1);c.setDash()
+        links.append(dict(page=page,rect=[53,y-4,width-53,y+13],target=items[0]['start']+shift));y-=23
     c.save();return buffer.getvalue(),links
 
 def risk_chart_pages(summary,company,year,draft,settings,first_page):
-    # Limit the number of departments per page to keep labels readable for any year.
+    # Keep all departments together; fit bubble spacing to the available plot width.
     positive=[g for g in summary['departments'] if g['total']]
-    chunks=[positive[i:i+10] for i in range(0,len(positive),10)] or [[]]
+    chunks=[positive]
     buffer=BytesIO();width,height=landscape(A4);c=canvas.Canvas(buffer,pagesize=(width,height));diagnostics=[]
     for chunk_index,groups in enumerate(chunks):
         furniture(c,width,height,company,year,draft,settings,first_page+chunk_index)
@@ -243,8 +243,8 @@ def risk_chart_pages(summary,company,year,draft,settings,first_page):
         categories=['Low','Medium','High']+(['Critical'] if any(g['highest']=='Critical' for g in groups) else [])+(['Unrated'] if any(g['highest']=='Unrated' for g in groups) else [])
         bucket={k:[g for g in groups if g['highest']==k] for k in categories};radius=21.0
         def minimum_width(k):return max(75,len(bucket[k])*(2*radius+2))
-        while sum(minimum_width(k) for k in categories)>x1-x0:radius-=.5
-        minimums={k:minimum_width(k) for k in categories};extra=(x1-x0)-sum(minimums.values());weight=sum(len(v) for v in bucket.values()) or 1;cursor=x0;bands={}
+        while sum(minimum_width(k) for k in categories)>x1-x0-14:radius-=.5
+        minimums={k:minimum_width(k) for k in categories};extra=(x1-x0-14)-sum(minimums.values());weight=sum(len(v) for v in bucket.values()) or 1;cursor=x0+7;bands={}
         for category in categories:
             band_width=minimums[category]+extra*len(bucket[category])/weight;bands[category]=(cursor,cursor+band_width);cursor+=band_width
         maximum=max([g['total'] for g in groups] or [1]);tick_max=10 if maximum<=10 else int(math.ceil(maximum/10)*10)
@@ -266,8 +266,8 @@ def risk_chart_pages(summary,company,year,draft,settings,first_page):
                 positions.append(dict(department=g['department'],x=cx,y=cy,r=r));base=colors.HexColor(RISK_COLOURS[category])
                 c.saveState();path=c.beginPath();path.circle(cx,cy,r);c.clipPath(path,stroke=0);c.radialGradient(cx-r*.22,cy+r*.25,r*1.45,[colors.white,base],[0,1],True);c.restoreState();c.setStrokeColor(base);c.setLineWidth(.6);c.circle(cx,cy,r,fill=0,stroke=1)
                 lines=textwrap.wrap(g['department'],width=12,max_lines=2,placeholder='...')+[f"{g['total']} findings",f"{g['risks'].get('High',0)} High"]
-                c.setFillColor(colors.black);c.setFont('Helvetica-Bold',6.8)
-                for j,line in enumerate(lines):c.drawCentredString(cx,cy+(len(lines)-1)*4-j*8-2,line)
+                c.setFillColor(colors.black);c.setFont('Helvetica-Bold',min(6.8,r*.32))
+                for j,line in enumerate(lines):c.drawCentredString(cx,cy+(len(lines)-1)*min(4,r*.19)-j*min(8,r*.38)-2,line)
         for i,a in enumerate(positions):
             for b in positions[i+1:]:
                 if math.hypot(a['x']-b['x'],a['y']-b['y'])<a['r']+b['r']+1:raise ValueError('Overlapping risk bubbles')
@@ -286,7 +286,7 @@ def build(payload):
     year=annual_year(payload,entries);settings=payload.get('reportSettings') or {};company=str(payload.get('auditEntity') or settings.get('auditClientName') or 'Audit')
     if any(e.get('entity') and e['entity']!=company for e in entries):raise ValueError('Export one company at a time.')
     source_integrity(payload,entries)
-    entries=sorted(entries,key=lambda e:((e.get('department') or 'Unassigned').casefold(),e.get('capturedAt') or '',e.get('id') or ''))
+    entries=sorted(entries,key=lambda e:((e.get('department') or 'Unassigned').casefold(),str(e.get('area') or '').strip().casefold(),e.get('capturedAt') or '',e.get('id') or ''))
     summary=report_summary(entries)
     styles=getSampleStyleSheet();styles.add(ParagraphStyle(name='Body',fontName='Helvetica',fontSize=10,leading=14,spaceAfter=9,textColor=INK));styles.add(ParagraphStyle(name='Caption',fontName='Helvetica',fontSize=9,leading=12,spaceAfter=8,textColor=INK,alignment=1));styles.add(ParagraphStyle(name='Small',fontName='Helvetica',fontSize=8,leading=10,spaceAfter=5,textColor=INK))
     title=re.sub(r'\b20\d{2}\b',year,str(settings.get('auditReportTitle') or f'{year} Internal Audit Report'))
@@ -297,7 +297,7 @@ def build(payload):
     for index,e in enumerate(entries,1):
         story.append(PageBreak());department=e.get('department') or 'Unassigned'
         if department!=previous:story.append(paragraph(department,styles['Title']));previous=department
-        heading=paragraph(('Draft finding ' if draft else 'Finding ')+str(index)+' | Priority: '+str(e.get('priority') or 'Unrated'),styles['Heading2']);heading.section_info=dict(id=str(e.get('id') or index),department=department,title=section_title(e),index=index);story.append(heading)
+        heading=paragraph(('Draft finding ' if draft else 'Finding ')+str(index)+' | Priority: '+str(e.get('priority') or 'Unrated'),styles['Heading2']);heading.section_info=dict(id=str(e.get('id') or index),department=department,area=str(e.get('area') or '').strip(),title=section_title(e),index=index);story.append(heading)
         story.extend([paragraph(section_title(e),styles['Heading3']),paragraph('Company: '+company,styles['Body'])]);append_finding(story,e,styles)
     class AnnualDocument(SimpleDocTemplate):
         def afterFlowable(self,flowable):
@@ -309,7 +309,7 @@ def build(payload):
             c.saveState();c.setFillColor(colors.HexColor('#eeeeee'));c.rect(0,0,38,A4[1],stroke=0,fill=1);c.setFillColor(colors.HexColor('#c94d4a') if draft else INK);c.rect(55,A4[1]-178,88,46,stroke=0,fill=1);c.setFillColor(colors.white);c.setFont('Helvetica-Bold',16);c.drawCentredString(99,A4[1]-162,'DRAFT' if draft else 'FINAL');c.restoreState()
     doc.build(story,onFirstPage=footer,onLaterPages=footer);body_reader=PdfReader(BytesIO(body.getvalue()));sections=doc.sections;cover_count=sections[0]['start']-1
     for i,section in enumerate(sections):section['end']=sections[i+1]['start']-1 if i+1<len(sections) else len(body_reader.pages)
-    chart_count=max(1,math.ceil(sum(bool(g['total']) for g in summary['departments'])/10));toc_count=1
+    chart_count=1;toc_count=1
     for _ in range(8):
         shift=toc_count+chart_count;toc,links=detailed_contents(sections,cover_count,shift,chart_count,company,year,draft,settings);new_count=len(PdfReader(BytesIO(toc)).pages)
         if new_count==toc_count:break
