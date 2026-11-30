@@ -11,7 +11,7 @@ class DraftReportTests(unittest.TestCase):
   self.assertEqual(len(pdf.pages),5) # Cover, detailed contents, risk summary and two finding pages.
   self.assertLess(text.index('First department'),text.index('Second department'))
   self.assertEqual(text.count('Inspect vehicle'),1)
-  self.assertTrue(all('DRAFT' in p.extract_text() for p in pdf.pages))
+  self.assertTrue(all('DRAFT' in p.extract_text() for p in pdf.pages[1:]) and 'D R A F T' in pdf.pages[0].extract_text())
  def test_final_not_marked_draft(self):
   pdf=PdfReader(io.BytesIO(r.build(dict(entries=[dict(id='1',department='Fleet',finding='Final finding')],auditEntity='Sample'))))
   self.assertNotIn('DRAFT',''.join(p.extract_text() for p in pdf.pages))

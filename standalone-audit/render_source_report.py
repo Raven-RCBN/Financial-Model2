@@ -127,6 +127,39 @@ def furniture(c,width,height,company,year,draft,settings,page_number=None):
     if page_number is not None:c.drawRightString(width-55,25,str(page_number))
     c.restoreState()
 
+def report_cover(c,company,year,draft,settings):
+    width,height=A4;green=colors.HexColor('#183f2b');gold=colors.HexColor('#deb548')
+    c.saveState();c.setFillColor(colors.white);c.rect(0,0,width,height,fill=1,stroke=0)
+    logo=get_logo()
+    if logo:c.drawImage(str(logo),57,height-119,42,57,mask='auto',preserveAspectRatio=True,anchor='c')
+    c.setFillColor(colors.HexColor('#bd372a') if draft else green);c.rect(width-115,height-95,58,22,fill=1,stroke=0)
+    c.setFillColor(colors.white);c.setFont('Helvetica-Bold',8);c.drawCentredString(width-86,height-88,'D R A F T' if draft else 'F I N A L')
+    c.setFillColor(gold);c.setFont('Helvetica-Bold',9);c.drawString(57,height-216,'I N T E R N A L   A U D I T   R E P O R T')
+    name=company.title();name=re.sub(r'\bJb\b','JB',name)
+    parts=re.split(r'\s+(?=\S+\s+Plantation$)',name,maxsplit=1)
+    if len(parts)==1:parts=textwrap.wrap(name,width=24,break_long_words=False) or [name]
+    font=39
+    while max(c.stringWidth(line,'Helvetica-Bold',font) for line in parts)>width-114:font-=1
+    c.setFillColor(green);c.setFont('Helvetica-Bold',font)
+    for i,line in enumerate(parts):c.drawString(57,height-267-i*(font+6),line)
+    # Retain configured report details in the white area, above the diagonal.
+    y=height-267-len(parts)*(font+6)-18;c.setFont('Helvetica',9)
+    for label,key in [('Location','auditLocation'),('Period start','auditPeriodStart'),('Period end','auditPeriodEnd'),('Issue date','auditIssueDate')]:
+        if settings.get(key) and (not draft or key!='auditIssueDate'):
+            value=label+': '+str(settings[key]);size=9
+            while c.stringWidth(value,'Helvetica',size)>width-114:size-=.25
+            c.setFont('Helvetica',size);c.drawString(57,y,value);y-=15
+    path=c.beginPath();path.moveTo(0,0);path.lineTo(width,0);path.lineTo(width,438);path.lineTo(0,185);path.close();c.setFillColor(gold);c.drawPath(path,fill=1,stroke=0)
+    path=c.beginPath();path.moveTo(0,0);path.lineTo(width,0);path.lineTo(width,421);path.lineTo(0,168);path.close();c.setFillColor(green);c.drawPath(path,fill=1,stroke=0)
+    c.setFillColor(colors.white);c.setFont('Helvetica-BoldOblique',55);c.drawRightString(width-57,107,year)
+    prepared='Prepared by '+str(settings.get('auditPreparedBy') or 'Agrinexus International')
+    conf=str(settings.get('auditConfidentiality') or 'Private & Confidential')+(' · For review only' if draft else ' · Finalised report')
+    for y,value in [(78,prepared),(62,conf)]:
+        size=9
+        while c.stringWidth(value,'Helvetica',size)>width-114:size-=.25
+        c.setFont('Helvetica',size);c.drawRightString(width-57,y,value)
+    c.restoreState()
+
 def image_references(line,maximum):
     numbers=[]
     for match in re.findall(r'\bimages?\s*#?\s*(\d+(?:\s*(?:[,/&–—-]|and|to)\s*#?\s*\d+)*)',line,re.I):
@@ -289,10 +322,7 @@ def build(payload):
     entries=sorted(entries,key=lambda e:((e.get('department') or 'Unassigned').casefold(),str(e.get('area') or '').strip().casefold(),e.get('capturedAt') or '',e.get('id') or ''))
     summary=report_summary(entries)
     styles=getSampleStyleSheet();styles.add(ParagraphStyle(name='Body',fontName='Helvetica',fontSize=10,leading=14,spaceAfter=9,textColor=INK));styles.add(ParagraphStyle(name='Caption',fontName='Helvetica',fontSize=9,leading=12,spaceAfter=8,textColor=INK,alignment=1));styles.add(ParagraphStyle(name='Small',fontName='Helvetica',fontSize=8,leading=10,spaceAfter=5,textColor=INK))
-    title=re.sub(r'\b20\d{2}\b',year,str(settings.get('auditReportTitle') or f'{year} Internal Audit Report'))
-    story=[Spacer(1,145),paragraph(('DRAFT - ' if draft else '')+title,styles['Title']),paragraph(company,styles['Heading2']),paragraph(f'Report year: {year}',styles['Body']),paragraph('FOR REVIEW ONLY - Not finalised.' if draft else 'Finalised findings - draft observations excluded.',styles['Body']),paragraph(f"{summary['points']} numbered finding points | {summary['sections']} saved sections | {len(summary['departments'])} departments",styles['Body'])]
-    for label,key in [('Location','auditLocation'),('Prepared by','auditPreparedBy'),('Period start','auditPeriodStart'),('Period end','auditPeriodEnd'),('Issue date','auditIssueDate')]:
-        if settings.get(key) and (not draft or key!='auditIssueDate'):story.append(paragraph(label+': '+str(settings[key]),styles['Body']))
+    story=[Spacer(1,1)]
     previous=None
     for index,e in enumerate(entries,1):
         story.append(PageBreak());department=e.get('department') or 'Unassigned'
@@ -304,9 +334,8 @@ def build(payload):
             if hasattr(flowable,'section_info'):self.sections.append({**flowable.section_info,'start':self.page})
     body=BytesIO();doc=AnnualDocument(body,pagesize=A4,leftMargin=55,rightMargin=55,topMargin=55,bottomMargin=55);doc.sections=[]
     def footer(c,document):
-        furniture(c,A4[0],A4[1],company,year,draft,settings)
-        if document.page==1:
-            c.saveState();c.setFillColor(colors.HexColor('#eeeeee'));c.rect(0,0,38,A4[1],stroke=0,fill=1);c.setFillColor(colors.HexColor('#c94d4a') if draft else INK);c.rect(55,A4[1]-178,88,46,stroke=0,fill=1);c.setFillColor(colors.white);c.setFont('Helvetica-Bold',16);c.drawCentredString(99,A4[1]-162,'DRAFT' if draft else 'FINAL');c.restoreState()
+        if document.page==1:report_cover(c,company,year,draft,settings)
+        else:furniture(c,A4[0],A4[1],company,year,draft,settings)
     doc.build(story,onFirstPage=footer,onLaterPages=footer);body_reader=PdfReader(BytesIO(body.getvalue()));sections=doc.sections;cover_count=sections[0]['start']-1
     for i,section in enumerate(sections):section['end']=sections[i+1]['start']-1 if i+1<len(sections) else len(body_reader.pages)
     chart_count=1;toc_count=1
@@ -319,7 +348,7 @@ def build(payload):
     writer=PdfWriter()
     def add_body(page):
         writer.add_page(page);number=BytesIO();c=canvas.Canvas(number,pagesize=A4);c.setFillColor(colors.HexColor('#b7433d') if draft else INK);c.setFont('Helvetica-Bold',9);c.drawRightString(A4[0]-55,25,str(len(writer.pages)));c.save();writer.pages[-1].merge_page(PdfReader(BytesIO(number.getvalue())).pages[0])
-    for page in body_reader.pages[:cover_count]:add_body(page)
+    for page in body_reader.pages[:cover_count]:writer.add_page(page)
     writer.append(PdfReader(BytesIO(toc)),import_outline=False);writer.append(PdfReader(BytesIO(charts)),import_outline=False)
     for page in body_reader.pages[cover_count:]:add_body(page)
     for link in links:writer.add_annotation(link['page']-1,Link(rect=link['rect'],target_page_index=link['target']-1,fit=Fit.fit()))

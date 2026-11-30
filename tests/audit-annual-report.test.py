@@ -24,9 +24,9 @@ class AnnualReportTests(unittest.TestCase):
       chosen=row(1,year=year,status='Draft' if draft else 'Open');other=row(2,year=year,status='Open' if draft else 'Draft');chosen['finding']='1. CHOSEN_ONLY\n2. Another point';other['finding']='1. DO_NOT_EXPORT'
       pdf=render([chosen,other],draft,year);t=text(pdf)
       self.assertIn('Detailed Table of Contents',t);self.assertIn('Overall Audit Findings',t);self.assertIn('2 numbered observation points',t);self.assertIn('CHOSEN_ONLY',t);self.assertNotIn('DO_NOT_EXPORT',t)
-      self.assertEqual(pdf.metadata['/AuditReportYear'],year);self.assertEqual(pdf.metadata['/AuditReportMode'],'draft' if draft else 'final');self.assertEqual(pdf.metadata['/AuditNumberedPoints'],'2');self.assertIn(year+' Internal Audit Report',t)
-      if draft:self.assertTrue(all('DRAFT - FOR REVIEW ONLY' in p.extract_text() for p in pdf.pages))
-      else:self.assertNotIn('DRAFT',t);self.assertTrue(all(year+' FINALISED AUDIT REPORT' in p.extract_text() for p in pdf.pages))
+      self.assertEqual(pdf.metadata['/AuditReportYear'],year);self.assertEqual(pdf.metadata['/AuditReportMode'],'draft' if draft else 'final');self.assertEqual(pdf.metadata['/AuditNumberedPoints'],'2');self.assertIn(year,t);self.assertIn('I N T E R N A L',t)
+      if draft:self.assertTrue(all('DRAFT - FOR REVIEW ONLY' in p.extract_text() for p in pdf.pages[1:]))
+      else:self.assertNotIn('DRAFT',t);self.assertTrue(all(year+' FINALISED AUDIT REPORT' in p.extract_text() for p in pdf.pages[1:]))
  def test_one_company_and_one_year_required(self):
     with self.assertRaises(ValueError):render([row(1),row(2,year='2027')])
     bad=row(1);bad['entity']='Another Estate'
@@ -98,6 +98,14 @@ class AnnualReportTests(unittest.TestCase):
         label=labels[0];number=next(w for w in words if abs(w['top']-label['top'])<1 and 0<w['x0']-label['x1']<8)
         self.assertAlmostEqual((image['x0']+image['x1'])/2,(label['x0']+number['x1'])/2,delta=.2);checked+=1
      self.assertEqual(checked,count)
+ def test_cover_template_company_year_and_mode(self):
+    for year in ['2026','2027']:
+     for draft in [True,False]:
+      pdf=render([row(1,year=year,status='Draft' if draft else 'Open')],draft,year)
+      cover=pdf.pages[0].extract_text();self.assertIn('Synthetic Estate',cover);self.assertIn(year,cover)
+      self.assertIn('D R A F T' if draft else 'F I N A L',cover)
+      self.assertIn('For review only' if draft else 'Finalised report',cover)
+      self.assertNotIn('D R A F T' if not draft else 'F I N A L',cover)
  def test_imported_narrative_regenerated_without_modifying_original_pdf(self):
     with tempfile.TemporaryDirectory() as folder:
      writer=PdfWriter();writer.add_blank_page(width=595,height=842);original=Path(folder)/'original.pdf'
