@@ -106,6 +106,15 @@ class AnnualReportTests(unittest.TestCase):
       self.assertIn('D R A F T' if draft else 'F I N A L',cover)
       self.assertIn('For review only' if draft else 'Finalised report',cover)
       self.assertNotIn('D R A F T' if not draft else 'F I N A L',cover)
+ def test_export_image_resolution_is_bounded_and_original_unchanged(self):
+    source=io.BytesIO();Image.new('RGB',(3000,4000),'#648e6b').save(source,format='JPEG',quality=95)
+    original=source.getvalue();item={'dataUrl':'data:image/jpeg;base64,'+base64.b64encode(original).decode()}
+    image=r.evidence_image(item,compact=True)
+    self.assertEqual((image.imageWidth,image.imageHeight),(900,1200))
+    self.assertEqual(base64.b64decode(item['dataUrl'].split(',')[1]),original)
+    rendered=io.BytesIO();c=r.canvas.Canvas(rendered);image.drawOn(c,0,0);c.save()
+    pdf=PdfReader(io.BytesIO(rendered.getvalue()));objects=pdf.pages[0]['/Resources']['/XObject'].values()
+    self.assertTrue(all('/ASCII85Decode' not in str(o.get_object().get('/Filter')) for o in objects))
  def test_imported_narrative_regenerated_without_modifying_original_pdf(self):
     with tempfile.TemporaryDirectory() as folder:
      writer=PdfWriter();writer.add_blank_page(width=595,height=842);original=Path(folder)/'original.pdf'

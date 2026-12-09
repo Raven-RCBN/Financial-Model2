@@ -991,7 +991,7 @@ function renderAuditReport(entries) {
             </button>
           </div>
         </header>
-        <progress id="auditDownloadProgress" max="100" hidden aria-label="Report preparation and download progress" style="width:calc(100% - 2rem);height:14px;margin:12px 1rem 4px;accent-color:#175c2c"></progress>
+        <div id="auditDownloadFeedback" class="audit-download-feedback" hidden><strong id="auditDownloadStage">Preparing report</strong><progress id="auditDownloadProgress" max="100" aria-label="Report preparation and download progress"></progress></div>
         <p id="auditDownloadStatus" role="status" aria-live="polite" style="margin: 0 1rem;"></p>
         ${state.auditLinkedItem?`<p class="audit-linked-notice">Showing the audit item from your email. <button id="auditShowAll" class="secondary-button">Show all findings</button>${entries.length?'':' This item is no longer available in this company/year.'}</p>`:''}
         ${state.auditSearch?`<p role="status" style="margin:1rem">${state.auditTotal} findings matching <strong>“${escapeHtml(state.auditSearch)}”</strong></p>`:""}
@@ -1339,7 +1339,9 @@ async function downloadAuditPdf() {
   button?.setAttribute("disabled", "disabled");
   button?.setAttribute("aria-busy", "true");
   const originalIcon=button?.innerHTML;
-  const progressBar=qs("#auditDownloadProgress");
+  const progressBar=qs("#auditDownloadProgress"), feedback=qs("#auditDownloadFeedback"), stage=qs("#auditDownloadStage");
+  if(feedback)feedback.hidden=false;
+  if(stage)stage.textContent="Preparing report · Please keep this page open";
   if(progressBar){progressBar.hidden=false;progressBar.removeAttribute("value");}
   const startedAt=Date.now();
   const progress=()=>showStatus(`Preparing ${company} ${reportMode==='draft'?'draft':'finalised'} report for ${year}… ${Math.floor((Date.now()-startedAt)/1000)} seconds. Large reports can take a few minutes. Your download will start automatically.`);
@@ -1359,6 +1361,7 @@ async function downloadAuditPdf() {
       throw new Error(response.status === 401 ? "Please sign in again, then download the report." : error.message || `PDF generation failed (${response.status}). Please retry.`);
     }
     clearInterval(progressTimer);
+    if(stage)stage.textContent="PDF ready · Downloading";
     const total=Number(response.headers.get("Content-Length")) || 0;
     const reader=response.body?.getReader();
     const chunks=[];
@@ -1380,13 +1383,14 @@ async function downloadAuditPdf() {
       blob=await response.blob();
     }
     if(progressBar)progressBar.value=100;
+    if(stage)stage.textContent="Download complete";
     if (!response.headers.get("Content-Type")?.includes("application/pdf") || await blob.slice(0,5).text() !== "%PDF-") {
       throw new Error("The server did not return a PDF. Please sign in again and retry.");
     }
     downloadBlob(filenameFromDisposition(response.headers.get("Content-Disposition"), `audit-report-${year}.pdf`), blob);
     showStatus(`Downloaded ${company} report for ${year}. Check your browser’s downloads.`);
   } catch (error) {
-    if(progressBar)progressBar.hidden=true;
+    if(feedback)feedback.hidden=true;
     showStatus(error.name === "TimeoutError" ? "The report took too long to prepare. Please retry." : error.message || "Audit PDF could not be generated.");
   } finally {
     clearInterval(progressTimer);

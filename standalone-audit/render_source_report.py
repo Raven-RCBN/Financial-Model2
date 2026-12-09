@@ -7,6 +7,7 @@ from datetime import date
 from io import BytesIO
 from pathlib import Path
 from pypdf import PdfReader,PdfWriter
+from reportlab import rl_config
 from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet,ParagraphStyle
 from reportlab.platypus.tableofcontents import TableOfContents
@@ -16,6 +17,9 @@ from reportlab.lib.pagesizes import A4,landscape
 from pypdf.annotations import Link
 from pypdf.generic import Fit
 
+
+# Binary JPEG streams avoid ASCII85 encoding overhead in photo-heavy reports.
+rl_config.useA85=0
 
 def styled_text(value,styles=None):
     text=str(value or 'Not recorded')
@@ -52,8 +56,8 @@ def evidence_image(item,compact=False):
     if compact:
         from PIL import Image as PILImage,ImageOps
         with PILImage.open(stream) as original:
-            original.thumbnail((1800,1800))
-            photo=ImageOps.exif_transpose(original).convert('RGB');compressed=BytesIO();photo.save(compressed,format='JPEG',quality=85);compressed.seek(0);stream=compressed
+            original.thumbnail((1200,1200))
+            photo=ImageOps.exif_transpose(original).convert('RGB');compressed=BytesIO();photo.save(compressed,format='JPEG',quality=78);compressed.seek(0);stream=compressed
     img=Image(stream);scale=min(450/img.imageWidth,430/img.imageHeight,1)
     img.drawWidth=img.imageWidth*scale;img.drawHeight=img.imageHeight*scale
     return img
