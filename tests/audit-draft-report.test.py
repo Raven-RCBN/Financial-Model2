@@ -8,7 +8,7 @@ class DraftReportTests(unittest.TestCase):
   entries=[dict(id='2',department='Security',status='Draft',finding='Second department',actions=[]),dict(id='1',department='Fleet',status='Draft',finding='First department',actions=[dict(description='Inspect vehicle',owner='Tester',email='test@example.test',dueDate='')])]
   pdf=PdfReader(io.BytesIO(r.build(dict(entries=entries,draftReport=True,auditEntity='Sample',reportSettings={'auditReportTitle':'2026 Internal Audit Report'}))))
   text='\n'.join(p.extract_text() for p in pdf.pages)
-  self.assertEqual(len(pdf.pages),5) # Cover, detailed contents, risk summary and two finding pages.
+  self.assertEqual(len(pdf.pages),6) # Cover, contents, risk summary, repeat issues and two finding pages.
   self.assertLess(text.index('First department'),text.index('Second department'))
   self.assertEqual(text.count('Inspect vehicle'),1)
   self.assertTrue(all('DRAFT' in p.extract_text() for p in pdf.pages[1:]) and 'D R A F T' in pdf.pages[0].extract_text())

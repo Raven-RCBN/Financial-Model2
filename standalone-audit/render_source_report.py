@@ -226,9 +226,44 @@ def append_finding(story,e,styles):
             if reply.get('dueDate'):story.append(paragraph('Follow-up due: '+reply['dueDate'],styles['Body']))
             append_image_grid(story,list(enumerate(reply.get('images') or [],1)),styles,prefix='Response image')
 
+REPEAT_PATTERN=re.compile(r'\brepeat\s+issues?\b',re.I)
+
+def repeat_issue_groups(entries):
+    groups=OrderedDict()
+    for entry in entries:
+        lines=str(entry.get('finding') or '').splitlines();blocks=[];current=[]
+        for line in lines:
+            if POINT_PATTERN.match(line):
+                if current:blocks.append('\n'.join(current))
+                current=[line]
+            else:current.append(line)
+        if current:blocks.append('\n'.join(current))
+        for block in blocks:
+            if not REPEAT_PATTERN.search(block):continue
+            # This text-only summary omits image references; original findings stay intact.
+            cleaned=re.sub(r'\(?\bimages?\s*#?\s*\d+(?:\s*(?:[,/&–—-]|and|to)\s*#?\s*\d+)*\)?','',block,flags=re.I)
+            cleaned=POINT_PATTERN.sub('',cleaned,count=1).strip()
+            cleaned=re.sub(r'[ \t]+([.,;:])',r'\1',cleaned)
+            if cleaned:groups.setdefault(entry.get('department') or 'Unassigned',[]).append(cleaned)
+    return groups
+
+def repeat_issue_pages(groups,company,year,draft,settings,first_page):
+    out=BytesIO();styles=getSampleStyleSheet()
+    body=ParagraphStyle(name='RepeatBody',fontName='Helvetica',fontSize=10,leading=14,spaceAfter=6,textColor=INK)
+    story=[paragraph('Repeat issues',styles['Title'])]
+    if not groups:story.append(paragraph('No observation items marked “repeat issue” were found in this report.',body))
+    else:
+        rows=[[paragraph('Department',styles['Heading3']),paragraph('Issues',styles['Heading3'])]]
+        for department,issues in groups.items():
+            for i,issue in enumerate(issues,1):rows.append([paragraph(department if i==1 else department+' (continued)',body),paragraph(f'{i}. '+issue,body)])
+        story.append(Table(rows,colWidths=[110,A4[0]-220],repeatRows=1,splitInRow=1,style=[('VALIGN',(0,0),(-1,-1),'TOP'),('GRID',(0,0),(-1,-1),.4,colors.HexColor('#cbd6cd')),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#eef2ed')),('LEFTPADDING',(0,0),(-1,-1),8),('RIGHTPADDING',(0,0),(-1,-1),8),('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),7)]))
+    def footer(c,doc):furniture(c,A4[0],A4[1],company,year,draft,settings,first_page+doc.page-1)
+    SimpleDocTemplate(out,pagesize=A4,leftMargin=55,rightMargin=55,topMargin=65,bottomMargin=58).build(story,onFirstPage=footer,onLaterPages=footer)
+    return out.getvalue()
+
 def page_range(start,end):return str(start) if start==end else f'{start} - {end}'
 
-def detailed_contents(sections,cover_count,shift,chart_count,company,year,draft,settings):
+def detailed_contents(sections,cover_count,shift,chart_count,company,year,draft,settings,repeat_count=0):
     buffer=BytesIO();c=canvas.Canvas(buffer,pagesize=A4);width,height=A4;page=cover_count+1;y=height-126;links=[]
     def start(continued=False):
         furniture(c,width,height,company,year,draft,settings,page);c.setFillColor(INK);c.setFont('Helvetica-Bold',19)
@@ -237,8 +272,10 @@ def detailed_contents(sections,cover_count,shift,chart_count,company,year,draft,
     def next_page():
         nonlocal page,y
         c.showPage();page+=1;y=height-115;start(True)
-    start();chart_start=cover_count+shift-chart_count+1
+    start();chart_start=cover_count+shift-chart_count-repeat_count+1
     c.setFont('Helvetica-Bold',10);c.drawString(55,y,'Department risk summary');c.drawRightString(width-55,y,page_range(chart_start,chart_start+chart_count-1));links.append(dict(page=page,rect=[53,y-4,width-53,y+13],target=chart_start));y-=28
+    if repeat_count:
+        c.setFont('Helvetica-Bold',10);c.drawString(55,y,'Repeat issues');c.drawRightString(width-55,y,page_range(chart_start+chart_count,chart_start+chart_count+repeat_count-1));links.append(dict(page=page,rect=[53,y-4,width-53,y+13],target=chart_start+chart_count));y-=28
     groups=OrderedDict()
     for section in sections:
         key=(section['department'],section['area'])
@@ -342,18 +379,20 @@ def build(payload):
         else:furniture(c,A4[0],A4[1],company,year,draft,settings)
     doc.build(story,onFirstPage=footer,onLaterPages=footer);body_reader=PdfReader(BytesIO(body.getvalue()));sections=doc.sections;cover_count=sections[0]['start']-1
     for i,section in enumerate(sections):section['end']=sections[i+1]['start']-1 if i+1<len(sections) else len(body_reader.pages)
-    chart_count=1;toc_count=1
+    chart_count=1;toc_count=1;repeat_groups=repeat_issue_groups(entries)
+    repeat_count=len(PdfReader(BytesIO(repeat_issue_pages(repeat_groups,company,year,draft,settings,1))).pages)
     for _ in range(8):
-        shift=toc_count+chart_count;toc,links=detailed_contents(sections,cover_count,shift,chart_count,company,year,draft,settings);new_count=len(PdfReader(BytesIO(toc)).pages)
+        shift=toc_count+chart_count+repeat_count;toc,links=detailed_contents(sections,cover_count,shift,chart_count,company,year,draft,settings,repeat_count);new_count=len(PdfReader(BytesIO(toc)).pages)
         if new_count==toc_count:break
         toc_count=new_count
     else:raise ValueError('Contents pagination did not converge')
     charts,diagnostics=risk_chart_pages(summary,company,year,draft,settings,cover_count+toc_count+1)
+    repeats=repeat_issue_pages(repeat_groups,company,year,draft,settings,cover_count+toc_count+chart_count+1)
     writer=PdfWriter()
     def add_body(page):
         writer.add_page(page);number=BytesIO();c=canvas.Canvas(number,pagesize=A4);c.setFillColor(colors.HexColor('#b7433d') if draft else INK);c.setFont('Helvetica-Bold',9);c.drawRightString(A4[0]-55,25,str(len(writer.pages)));c.save();writer.pages[-1].merge_page(PdfReader(BytesIO(number.getvalue())).pages[0])
     for page in body_reader.pages[:cover_count]:writer.add_page(page)
-    writer.append(PdfReader(BytesIO(toc)),import_outline=False);writer.append(PdfReader(BytesIO(charts)),import_outline=False)
+    writer.append(PdfReader(BytesIO(toc)),import_outline=False);writer.append(PdfReader(BytesIO(charts)),import_outline=False);writer.append(PdfReader(BytesIO(repeats)),import_outline=False)
     for page in body_reader.pages[cover_count:]:add_body(page)
     for link in links:writer.add_annotation(link['page']-1,Link(rect=link['rect'],target_page_index=link['target']-1,fit=Fit.fit()))
     parents={}
@@ -362,6 +401,7 @@ def build(payload):
         if department not in parents:parents[department]=writer.add_outline_item(department,target)
         writer.add_outline_item(section['title'],target,parent=parents[department])
     writer.add_outline_item('Department risk summary',cover_count+toc_count)
+    writer.add_outline_item('Repeat issues',cover_count+toc_count+chart_count)
     writer.add_metadata({'/Title':f"{company} - {year} {'Draft' if draft else 'Finalised'} Audit Report",'/Subject':'Numbered observation points; detailed contents; department risk summary','/AuditReportYear':year,'/AuditReportMode':'draft' if draft else 'final','/AuditNumberedPoints':str(summary['points']),'/AuditSections':str(len(sections)),'/AuditChartPages':str(chart_count)})
     result=BytesIO();writer.write(result);return result.getvalue()
 

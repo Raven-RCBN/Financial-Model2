@@ -4803,3 +4803,7 @@ h1, h2, h3, h4, h5, h6 { line-height: 1.3; }
 .audit-download-feedback[hidden] { display: none; }
 .audit-download-feedback strong { display: block; margin-bottom: .65rem; }
 .audit-download-feedback progress { display: block; width: 100%; height: 20px; accent-color: #175c2c; }
+
+.audit-report-panel > header > .input-actions { align-items: flex-end; }
+.audit-report-panel > header > .input-actions > .field { margin-bottom: 0; }
+.audit-report-panel > header > .input-actions > #downloadAuditReport { align-self: flex-end; margin-bottom: 0; }

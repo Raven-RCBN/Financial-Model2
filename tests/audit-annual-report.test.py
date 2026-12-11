@@ -43,7 +43,7 @@ class AnnualReportTests(unittest.TestCase):
       dest=annotation.get_object().get('/Dest')
       if dest:
        ref=dest[0];idx=ref if isinstance(ref,int) else next(i for i,p in enumerate(pdf.pages) if p.indirect_reference==ref);targets.append(idx)
-    self.assertEqual(len(targets),3) # Two department/area groups + risk summary.
+    self.assertEqual(len(targets),4) # Two department/area groups + risk summary + repeat issues.
     self.assertTrue(set(targets).intersection(starts.values()));self.assertLess(t.index('Accounts'),t.index('Security'))
  def test_photos_comments_responses_and_reopening_history_preserved(self):
     entry=row(1,status='Open');entry['actions']=[dict(id='a',description='Complete repair',owner='Tester',status='Open',reopenHistory=[{'type':'reopened','actor':'milo','at':'2026-11-27','reason':'HISTORY_REASON','from':{'status':'Closed','owner':'Original','dueDate':'2026-01-01'},'to':{'status':'Open','owner':'Tester','dueDate':'2027-01-01'}}],responses=[dict(author='Tester',text='RESPONSE_TEXT',images=[photo('RESPONSE_IMAGE_COMMENT')])])]
@@ -64,7 +64,7 @@ class AnnualReportTests(unittest.TestCase):
     rows=[row(1,'Accounts',area='Finance'),row(2,'Accounts',area='Store'),row(3,'Accounts',area='Finance')]
     pdf=render(rows);toc='\n'.join(p.extract_text() for p in pdf.pages if 'Detailed Table of Contents' in p.extract_text())
     self.assertEqual(toc.count('Accounts - Finance'),1);self.assertEqual(toc.count('Accounts - Store'),1)
-    self.assertNotIn('First observation',toc);self.assertEqual(sum(len(p.get('/Annots',[])) for p in pdf.pages),3)
+    self.assertNotIn('First observation',toc);self.assertEqual(sum(len(p.get('/Annots',[])) for p in pdf.pages),4)
  def test_eleven_departments_chart_stays_one_page_in_both_modes(self):
     for draft in [True,False]:
      pdf=render([row(i,f'Department {i}',status='Draft' if draft else 'Open') for i in range(11)],draft)
@@ -123,6 +123,20 @@ class AnnualReportTests(unittest.TestCase):
      before_observations=body.split('Observations / Findings')[0]
      self.assertNotIn('Availability of light vehicles',before_observations)
      self.assertIn('Company: Synthetic Estate',before_observations)
+ def test_repeat_issues_match_observations_only_and_follow_chart(self):
+    for draft in [True,False]:
+     entry=row(1,status='Draft' if draft else 'Open');entry['finding']='1. First point.\nRepeat ISSUE: repair still outstanding (Images 1, 2).\n2. Normal finding.\n3. Another repeat issues item.';entry['location']='SECRET_LOCATION';entry['recommendation']='Recommendation only repeat issue'
+     pdf=render([entry],draft);pages=[p.extract_text() for p in pdf.pages]
+     chart=next(i for i,t in enumerate(pages) if 'Overall Audit Findings' in t);repeat=pages[chart+1]
+     self.assertIn('Repeat issues',repeat);self.assertIn('First point',repeat);self.assertIn('Another repeat issues item',repeat)
+     for excluded in ['Normal finding','SECRET_LOCATION','Images 1','Recommendation only']:self.assertNotIn(excluded,repeat)
+     self.assertEqual(len(r.repeat_issue_groups([entry])['Fleet']),2)
+     self.assertEqual(r.repeat_issue_groups([dict(finding='1. Not repeated.',recommendation='repeat issue')]),{})
+ def test_repeat_issues_long_table_paginates_with_contents_links(self):
+    e=row(1);e['finding']='\n'.join(f'{i}. Repeat issue '+('Unresolved upkeep. '*15) for i in range(1,35))
+    pdf=render([e]);pages=[p.extract_text() for p in pdf.pages];chart=next(i for i,t in enumerate(pages) if 'Overall Audit Findings' in t)
+    finding=next(i for i,t in enumerate(pages) if 'Draft finding 1' in t)
+    self.assertGreater(finding-chart,2);self.assertIn('34.',pages[finding-1]);self.assertIn('Repeat issues',pages[1])
  def test_imported_narrative_regenerated_without_modifying_original_pdf(self):
     with tempfile.TemporaryDirectory() as folder:
      writer=PdfWriter();writer.add_blank_page(width=595,height=842);original=Path(folder)/'original.pdf'
