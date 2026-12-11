@@ -128,15 +128,25 @@ class AnnualReportTests(unittest.TestCase):
      entry=row(1,status='Draft' if draft else 'Open');entry['finding']='1. First point.\nRepeat ISSUE: repair still outstanding (Images 1, 2).\n2. Normal finding.\n3. Another repeat issues item.';entry['location']='SECRET_LOCATION';entry['recommendation']='Recommendation only repeat issue'
      pdf=render([entry],draft);pages=[p.extract_text() for p in pdf.pages]
      chart=next(i for i,t in enumerate(pages) if 'Overall Audit Findings' in t);repeat=pages[chart+1]
-     self.assertIn('Repeat issues',repeat);self.assertIn('First point',repeat);self.assertIn('Another repeat issues item',repeat)
+     self.assertIn('Repeat Issues by Department:',repeat);self.assertIn('First point',repeat);self.assertIn('Another item',repeat)
      for excluded in ['Normal finding','SECRET_LOCATION','Images 1','Recommendation only']:self.assertNotIn(excluded,repeat)
      self.assertEqual(len(r.repeat_issue_groups([entry])['Fleet']),2)
      self.assertEqual(r.repeat_issue_groups([dict(finding='1. Not repeated.',recommendation='repeat issue')]),{})
  def test_repeat_issues_long_table_paginates_with_contents_links(self):
-    e=row(1);e['finding']='\n'.join(f'{i}. Repeat issue '+('Unresolved upkeep. '*15) for i in range(1,35))
+    e=row(1);e['finding']='\n'.join(f'{i}. Unique topic {i} repeat issue '+('Unresolved upkeep. '*15) for i in range(1,35))
     pdf=render([e]);pages=[p.extract_text() for p in pdf.pages];chart=next(i for i,t in enumerate(pages) if 'Overall Audit Findings' in t)
     finding=next(i for i,t in enumerate(pages) if 'Draft finding 1' in t)
     self.assertGreater(finding-chart,2);self.assertIn('34.',pages[finding-1]);self.assertIn('Repeat issues',pages[1])
+ def test_similar_repeat_topics_combine_only_within_department(self):
+    groups={'Plantation':['Wire mesh not fixed properly. Repeat issue.','Wire mesh left open. Repeat issue.','Wire mesh too tight. Repeat issue.','Volunteer oil palms not removed. Repeat issue.'], 'Other':['Wire mesh left open. Repeat issue.'], 'Unknown':['Repeated original heading. Repeat issue.','Repeated original heading. Repeat issue.','Different problem. Repeat issue.']}
+    result=r.consolidate_repeat_issues(groups)
+    self.assertEqual(len(result['Plantation']),3);self.assertEqual(len(result['Other']),1);self.assertEqual(len(result['Unknown']),2)
+    self.assertTrue(any('too tightly' in issue for issue in result['Plantation']))
+    self.assertEqual(r.consolidate_repeat_issues({'Plantation':['VOPs remain. Repeat issue.']})['Plantation'],['Volunteer oil palms are not being removed during upkeep rounds.'])
+    raw=r.repeat_issue_pages(result,'Test','2026',True,{},5);rendered=''.join(p.extract_text() for p in PdfReader(io.BytesIO(raw)).pages);self.assertNotIn('Not recorded',rendered)
+ def test_historical_explanations_do_not_create_current_repeat_topics(self):
+    groups={'Fleet':['Faulty lamps were noted. This is a repeat issue, as the previous report raised dusty air filters.']}
+    result=r.consolidate_repeat_issues(groups)['Fleet'];self.assertEqual(len(result),1);self.assertIn('lamps',result[0]);self.assertNotIn('filter',result[0])
  def test_imported_narrative_regenerated_without_modifying_original_pdf(self):
     with tempfile.TemporaryDirectory() as folder:
      writer=PdfWriter();writer.add_blank_page(width=595,height=842);original=Path(folder)/'original.pdf'
