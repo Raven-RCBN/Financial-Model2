@@ -147,6 +147,18 @@ class AnnualReportTests(unittest.TestCase):
  def test_historical_explanations_do_not_create_current_repeat_topics(self):
     groups={'Fleet':['Faulty lamps were noted. This is a repeat issue, as the previous report raised dusty air filters.']}
     result=r.consolidate_repeat_issues(groups)['Fleet'];self.assertEqual(len(result),1);self.assertIn('lamps',result[0]);self.assertNotIn('filter',result[0])
+ def test_consolidated_format_across_companies_years_and_modes(self):
+    for company in ['JB FARMS ORE Plantation','JB FARMS OBAN Plantation','Another Estate']:
+     for year in ['2025','2026','2027','2028']:
+      for draft in [True,False]:
+       chosen=row(1,'Plantation',year,status='Draft' if draft else 'Closed');chosen['entity']=company;chosen['finding']='1. Wire mesh not fixed properly. Repeat issue.\n2. Wire mesh left open. Repeat issue.\n3. Wire mesh too tight. Repeat issue.'
+       excluded=row(2,'Other',year,status='Open' if draft else 'Draft');excluded['entity']=company;excluded['finding']='1. EXCLUDED_MODE Repeat issue.'
+       pdf=PdfReader(io.BytesIO(r.build(dict(entries=[chosen,excluded],draftReport=draft,reportYear=year,auditEntity=company))))
+       texts=[p.extract_text() for p in pdf.pages];chart=next(i for i,t in enumerate(texts) if 'Overall Audit Findings' in t);repeat=texts[chart+1]
+       self.assertIn('Repeat Issues by Department:',repeat);self.assertEqual(repeat.count('not properly secured'),1);self.assertEqual(repeat.count('too tightly'),1);self.assertNotIn('EXCLUDED_MODE',repeat)
+       self.assertIn(company,repeat);self.assertEqual(pdf.metadata['/AuditReportYear'],year)
+       self.assertIn('Repeat issues',texts[1]);self.assertTrue(any(('Draft finding 1' if draft else 'Finding 1') in t for t in texts[chart+2:]))
+       if not draft:self.assertNotIn('DRAFT',''.join(texts));self.assertIn('F I N A L',texts[0])
  def test_imported_narrative_regenerated_without_modifying_original_pdf(self):
     with tempfile.TemporaryDirectory() as folder:
      writer=PdfWriter();writer.add_blank_page(width=595,height=842);original=Path(folder)/'original.pdf'
