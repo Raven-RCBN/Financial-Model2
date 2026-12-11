@@ -115,6 +115,14 @@ class AnnualReportTests(unittest.TestCase):
     rendered=io.BytesIO();c=r.canvas.Canvas(rendered);image.drawOn(c,0,0);c.save()
     pdf=PdfReader(io.BytesIO(rendered.getvalue()));objects=pdf.pages[0]['/Resources']['/XObject'].values()
     self.assertTrue(all('/ASCII85Decode' not in str(o.get_object().get('/Filter')) for o in objects))
+ def test_generated_observation_title_is_not_repeated_under_finding_heading(self):
+    for draft in [True,False]:
+     entry=row(1,status='Draft' if draft else 'Open');entry['finding']='1. Availability of light vehicles.\n2. Other observations.'
+     pdf=render([entry],draft);body=next(p.extract_text() for p in pdf.pages if ('Draft finding 1' if draft else 'Finding 1') in p.extract_text())
+     self.assertEqual(body.count('Availability of light vehicles'),1)
+     before_observations=body.split('Observations / Findings')[0]
+     self.assertNotIn('Availability of light vehicles',before_observations)
+     self.assertIn('Company: Synthetic Estate',before_observations)
  def test_imported_narrative_regenerated_without_modifying_original_pdf(self):
     with tempfile.TemporaryDirectory() as folder:
      writer=PdfWriter();writer.add_blank_page(width=595,height=842);original=Path(folder)/'original.pdf'

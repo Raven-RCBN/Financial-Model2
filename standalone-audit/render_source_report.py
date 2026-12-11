@@ -332,7 +332,7 @@ def build(payload):
         story.append(PageBreak());department=e.get('department') or 'Unassigned'
         if department!=previous:story.append(paragraph(department,styles['Title']));previous=department
         heading=paragraph(('Draft finding ' if draft else 'Finding ')+str(index)+' | Priority: '+str(e.get('priority') or 'Unrated'),styles['Heading2']);heading.section_info=dict(id=str(e.get('id') or index),department=department,area=str(e.get('area') or '').strip(),title=section_title(e),index=index);story.append(heading)
-        story.extend([paragraph(section_title(e),styles['Heading3']),paragraph('Company: '+company,styles['Body'])]);append_finding(story,e,styles)
+        story.append(paragraph('Company: '+company,styles['Body']));append_finding(story,e,styles)
     class AnnualDocument(SimpleDocTemplate):
         def afterFlowable(self,flowable):
             if hasattr(flowable,'section_info'):self.sections.append({**flowable.section_info,'start':self.page})
