@@ -37,7 +37,7 @@ test('HTTP lists, cards, years, exact links, evidence, mobile and PDF payload en
  const request=(name,url,body)=>{const payload=Buffer.from(JSON.stringify({userId:name,authVersion:name,expiresAt:Date.now()+60000})).toString('base64url');const sig=crypto.createHmac('sha256',secret).update(payload).digest('base64url');return fetch(base+url,{method:body?'POST':'GET',headers:{cookie:'audit_session='+payload+'.'+sig,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});};
  const api='/api/projects/p/';
  const listing=async(name,query='')=>(await request(name,api+'audit-entries?company=OBAN&'+query)).json();
- const alice=await listing('alice');assert.equal(alice.total,2);assert.equal(alice.summary.total,2);assert.equal(alice.summary.high,2);assert.equal(alice.summary.departments.length,2);assert.deepEqual(alice.yearCounts,{'2024':2});
+ const alice=await listing('alice');assert.equal(alice.total,2);assert.equal(alice.summary.total,2);assert.equal(alice.summary.high,2);assert.equal(alice.summary.departments.length,2);assert.deepEqual(alice.yearCounts,{'2024':2});assert.deepEqual(alice.departmentOptions,alice.summary.departments.map(([name])=>name));
  assert.equal((await listing('bob')).total,1);assert.equal((await listing('alice')).total,2); // cached queries never cross users
  assert.equal((await listing('alice','entryId=bob-only')).total,0);
  assert.equal((await listing('alice','q=bob')).total,0);

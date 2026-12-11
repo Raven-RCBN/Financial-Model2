@@ -41,6 +41,9 @@ if visibility is not None:
     email=str(visibility.get('email') or '').strip().lower()
     base_where+=" AND status != 'Draft' AND ? != '' AND (lower(trim(coalesce(json_extract(payload,'$.ownerEmail'),'')))=? OR lower(trim(coalesce(json_extract(payload,'$.owner2Email'),'')))=? OR EXISTS (SELECT 1 FROM json_each(entries.payload,'$.actions') a WHERE lower(trim(coalesce(json_extract(a.value,'$.email'),'')))=?))"
     base.extend([email,email,email,email])
+options_where=base_where;options_params=base.copy()
+if q.get('auditYear'):options_where+=' AND year=?';options_params.append(str(q['auditYear']))
+department_options=[r[0] for r in db.execute('SELECT DISTINCT department FROM entries WHERE '+options_where+' ORDER BY department',options_params)]
 where=base_where;params=base.copy()
 for param,col in [('entryId','id'),('auditYear','year'),('department','department'),('status','status')]:
     if q.get(param):where+=' AND '+col+'=?';params.append(str(q[param]))
@@ -54,6 +57,6 @@ summary=db.execute('SELECT count(*),coalesce(sum(priority IN (\'High\',\'Critica
 departments=[[r[0],dict(zip(['total','high','medium','low','open'],r[1:]))] for r in db.execute("SELECT department,count(*),sum(priority IN ('High','Critical')),sum(priority='Medium'),sum(priority='Low'),sum(status!='Closed') FROM entries WHERE "+where+' GROUP BY department ORDER BY department',params)]
 years=dict(db.execute('SELECT year,count(*) FROM entries WHERE '+base_where+' GROUP BY year',base))
 items=[json.loads(row[0]) for row in db.execute('SELECT payload FROM entries WHERE '+where+' ORDER BY issue,captured DESC,id LIMIT ? OFFSET ?',params+[size,(page-1)*size])]
-result={'backend':'json','queryEngine':'sqlite','page':page,'pageSize':size,'total':total,'company':args['company'],'items':items,'yearCounts':years,'summary':{'total':total,'high':summary[1],'evidence':summary[2],'openActions':summary[3],'departments':departments}}
+result={'backend':'json','queryEngine':'sqlite','page':page,'pageSize':size,'total':total,'company':args['company'],'items':items,'yearCounts':years,'departmentOptions':department_options,'summary':{'total':total,'high':summary[1],'evidence':summary[2],'openActions':summary[3],'departments':departments}}
 if args.get('explain'):result['queryPlan']=[list(r) for r in db.execute('EXPLAIN QUERY PLAN SELECT payload FROM entries WHERE '+where+' ORDER BY issue,captured DESC,id LIMIT ? OFFSET ?',params+[size,(page-1)*size])]
 print(json.dumps(result,separators=(',',':'),ensure_ascii=False));db.close()

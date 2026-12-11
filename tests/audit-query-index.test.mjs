@@ -10,8 +10,9 @@ test('large indexed queries paginate, aggregate, isolate companies and invalidat
  const started=performance.now(),result=await indexedReportListing(dir,context,params);
  assert.equal(result.total,12000);assert.equal(result.items.length,5);assert.equal(result.items.at(-1).id,'r11999');assert.equal(result.summary.high,6000);assert.equal(result.summary.openActions,6000);assert.equal(result.summary.departments.reduce((n,[,d])=>n+d.total,0),12000);
  const warmStart=performance.now();assert.strictEqual(await indexedReportListing(dir,context,params),result);const warm=performance.now()-warmStart;
- const query={auditYear:'2025',department:'Mill',pageSize:'5000'};const plan=await runQueryWorker({dataDir:dir,projectId:'p',fallbackCompany:'OBAN',company:'OBAN',query,explain:true});assert.equal(plan.pageSize,100);assert.equal(plan.total,6000);assert(plan.queryPlan.some(r=>r.join(' ').includes('company_year_department')));
+ const query={auditYear:'2025',department:'Mill',pageSize:'5000'};const plan=await runQueryWorker({dataDir:dir,projectId:'p',fallbackCompany:'OBAN',company:'OBAN',query,explain:true});assert.equal(plan.pageSize,100);assert.equal(plan.total,6000);assert.deepEqual(plan.departmentOptions,['Fleet','Mill']);assert(plan.queryPlan.some(r=>r.join(' ').includes('company_year_department')));
  const found=await indexedReportListing(dir,context,new URLSearchParams({company:'OBAN',q:'Last unique'}));assert.equal(found.total,1);
+ const scopedSearch=await indexedReportListing(dir,context,new URLSearchParams({company:'OBAN',auditYear:'2025',department:'Fleet',q:'Last unique'}));assert.equal(scopedSearch.total,0);assert.deepEqual(scopedSearch.departmentOptions,['Fleet','Mill']);
  const other=await indexedReportListing(dir,context,new URLSearchParams({company:'Second'}));assert.equal(other.total,20);assert(other.items.every(e=>e.entity==='Second'));
  assert.equal((await allStandaloneEntries(path.join(dir,'audit-context.json'),'p')).length,12020);
  rows.push({...rows[0],id:'new',entity:'OBAN'});await fs.writeFile(file+'.tmp',JSON.stringify(rows));await fs.rename(file+'.tmp',file);

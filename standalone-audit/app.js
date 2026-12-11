@@ -87,6 +87,8 @@ auditBackend: "",
 auditLoading: false,
 auditSearch: "",
 auditStatusFilter: "",
+auditDepartmentFilter: "",
+auditDepartmentOptions: [],
   auditPdfMode: "",
 auditSearchDraft: "",
 auditLinkedItem: "",
@@ -494,7 +496,7 @@ function downloadBlob(filename, blob) {
 }
 
 function selectedAuditPdfMode(){return state.auditPdfMode || (state.auditStatusFilter==='Draft'?'draft':'final');}
-function auditQueryKey(){const q=new URLSearchParams({page:String(state.auditPage),pageSize:String(state.auditPageSize),auditYear:String(state.auditYear),company:auditEntityValue()});if(state.auditLinkedItem)q.set('entryId',state.auditLinkedItem);if(state.auditStatusFilter)q.set('status',state.auditStatusFilter);if(state.auditSearch.trim())q.set('q',state.auditSearch.trim());return q.toString();}
+function auditQueryKey(){const q=new URLSearchParams({page:String(state.auditPage),pageSize:String(state.auditPageSize),auditYear:String(state.auditYear),company:auditEntityValue()});if(state.auditLinkedItem)q.set('entryId',state.auditLinkedItem);if(state.auditDepartmentFilter)q.set('department',state.auditDepartmentFilter);if(state.auditStatusFilter)q.set('status',state.auditStatusFilter);if(state.auditSearch.trim())q.set('q',state.auditSearch.trim());return q.toString();}
 async function loadAuditEntries() {
   if (!canAccessAudit()) return [];
   state.auditLoading = true;
@@ -505,6 +507,7 @@ async function loadAuditEntries() {
     company: auditEntityValue(),
   });
   if (state.auditLinkedItem) params.set("entryId",state.auditLinkedItem);
+  if (state.auditDepartmentFilter) params.set("department",state.auditDepartmentFilter);
   if (state.auditStatusFilter) params.set("status",state.auditStatusFilter);
   if (state.auditSearch.trim()) params.set("q", state.auditSearch.trim());
   try {
@@ -516,6 +519,7 @@ async function loadAuditEntries() {
     state.auditEntries = Array.isArray(result.items) ? result.items : [];
     state.auditTotal = Number(result.total || state.auditEntries.length);
     state.auditSummaryData = result.summary || null;
+    state.auditDepartmentOptions = Array.isArray(result.departmentOptions) ? result.departmentOptions : [];
     state.auditYearCounts = result.yearCounts && typeof result.yearCounts === "object" ? result.yearCounts : {};
     state.auditPage = Number(result.page || state.auditPage);
     state.auditPageSize = Number(result.pageSize || state.auditPageSize);
@@ -1002,10 +1006,11 @@ function renderAuditReport(entries) {
               ${auditOptions(auditYears(), String(state.auditYear), state.auditYearCounts)}
             </select>
           </label>
+          <label><span>View by department</span><select id="auditDepartmentFilter"><option value="">All departments</option>${state.auditDepartmentOptions.map(department=>`<option value="${escapeHtml(department)}" ${state.auditDepartmentFilter===department?'selected':''}>${escapeHtml(department)}</option>`).join('')}</select></label>
           <form id="auditSearchForm" class="audit-search-form" role="search">
             <label for="auditSearch">Search findings</label>
             <div class="audit-search-controls">
-              <input id="auditSearch" type="search" value="${escapeHtml(state.auditSearchDraft)}" placeholder="Department, issue, or location" />
+              <input id="auditSearch" type="search" value="${escapeHtml(state.auditSearchDraft)}" placeholder="${state.auditDepartmentFilter?'Search within this department':'Department, issue, or location'}" />
               <button type="submit" class="primary-button">Search</button>
             </div>
           </form>
@@ -1589,6 +1594,7 @@ function bindAuditEvents() {
   bindEvent("#auditEntryYear", "change", (event) => {
     state.auditLinkedItem="";state.auditLinkedAction="";
     state.auditYear = event.target.value || String(new Date().getFullYear());
+    state.auditDepartmentFilter="";state.auditDepartmentOptions=[];
     state.auditPage = 1;
     renderAudit();
   });
@@ -1605,11 +1611,12 @@ function bindAuditEvents() {
     catch(error){window.alert(`Could not refresh assignees: ${error.message}. Showing the last loaded directory.`);}
     if(qs('#auditEntity')?.value!==company)return;
     if(state.selectedAuditPanel==='entry')captureAuditDraftFields();
-    updateAuditEntity(company);state.auditPage=1;state.auditSearch='';state.auditSearchDraft='';await renderAudit();
+    updateAuditEntity(company);state.auditDepartmentFilter='';state.auditDepartmentOptions=[];state.auditPage=1;state.auditSearch='';state.auditSearchDraft='';await renderAudit();
   });
   bindEvent("#auditReportYear", "change", (event) => {
     state.auditLinkedItem="";state.auditLinkedAction="";
     state.auditYear = event.target.value || String(new Date().getFullYear());
+    state.auditDepartmentFilter="";state.auditDepartmentOptions=[];
     state.auditPage = 1;
     renderAudit();
   });
@@ -1623,15 +1630,23 @@ function bindAuditEvents() {
     renderAudit();
   });
   bindEvent("#auditPdfMode","change",event=>{state.auditPdfMode=event.target.value;const button=qs("#downloadAuditReport"),label=selectedAuditPdfMode()==="draft"?"Download draft report PDF":"Download report PDF";button?.setAttribute("title",label);button?.setAttribute("aria-label",label);});
+  bindEvent("#auditDepartmentFilter","change",event=>{state.auditDepartmentFilter=event.target.value;state.auditLinkedItem="";state.auditLinkedAction="";state.auditPage=1;renderAudit();});
   bindEvent("#auditStatusFilter","change",event=>{state.auditPdfMode="";state.auditStatusFilter=event.target.value;state.auditPage=1;renderAudit();});
   bindEvent("#auditPageSize", "change", (event) => {
     state.auditPageSize = Number(event.target.value) || 5;
     state.auditPage = 1;
     renderAudit();
   });
-  bindEvent("#auditSearch", "input", (event) => {
+  const searchInputChanged = event => {
     state.auditSearchDraft = event.target.value;
-  });
+    if (!state.auditSearchDraft.trim() && state.auditSearch) {
+      state.auditSearch="";state.auditPage=1;
+      qsa('#auditReportPage mark').forEach(mark=>mark.replaceWith(document.createTextNode(mark.textContent)));
+      renderAudit();
+    }
+  };
+  bindEvent("#auditSearch", "input", searchInputChanged);
+  bindEvent("#auditSearch", "search", searchInputChanged);
 
   bindEvent("#auditSearchForm", "submit", (event) => {
     event.preventDefault();
