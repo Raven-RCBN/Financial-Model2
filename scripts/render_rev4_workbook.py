@@ -28,8 +28,8 @@ def main(template_path):
     tables = json.load(sys.stdin)
     workbook = load_workbook(template_path, keep_links=False)
     by_name = {table["sheetName"]: table for table in tables}
-    if len(by_name) != 27 or not by_name.keys() <= set(workbook.sheetnames):
-        raise ValueError("Expected the 27 Rev4 report tabs")
+    if len(by_name) not in (1, 27) or not by_name.keys() <= set(workbook.sheetnames):
+        raise ValueError("Expected one Rev4 report or the full report set")
     for sheet in list(workbook):
         if sheet.title not in by_name:
             workbook.remove(sheet)

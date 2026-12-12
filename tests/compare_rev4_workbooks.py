@@ -8,10 +8,13 @@ from copy import copy
 from openpyxl import load_workbook
 
 
-def main(source_path, export_path):
+def main(source_path, export_path, *expected_sheets):
     source = load_workbook(source_path, data_only=True)
     export = load_workbook(export_path, data_only=True)
-    assert len(export.sheetnames) == 27
+    if expected_sheets:
+        assert export.sheetnames == list(expected_sheets), (export_path, export.sheetnames)
+    else:
+        assert len(export.sheetnames) == 27
     assert export.sheetnames == [name for name in source.sheetnames if name in export.sheetnames]
     assert source.loaded_theme == export.loaded_theme
     differences = Counter()
@@ -51,7 +54,7 @@ def main(source_path, export_path):
         if rules(original) != rules(sheet):
             differences["conditional_formatting"] += 1
     assert not differences, differences
-    print("All 27 tabs match the Rev4 data and formatting checks.")
+    print(f"PASS: {len(export.sheetnames)} tab(s) match Rev4 data and formatting.")
 
 
 if __name__ == "__main__":

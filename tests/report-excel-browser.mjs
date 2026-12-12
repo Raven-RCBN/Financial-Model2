@@ -72,7 +72,7 @@ try {
     })), { hidden: false, bound: "function", export: "function" });
     const combined = await download("#downloadAllReports");
     const { bytes } = await download();
-    const checks = await page.evaluate(async bytes => {
+    const checks = process.env.FM2_REV4_TEMPLATE_PATH ? null : await page.evaluate(async bytes => {
       const workbook = new ExcelJS.Workbook();
       await workbook.xlsx.load(new Uint8Array(bytes));
       const result = {};
@@ -83,7 +83,7 @@ try {
       }));
       return result;
     }, [...bytes]);
-    assert.deepEqual(checks, { debt: true, irr: "0.00%", date: "yyyy" });
+    if (checks) assert.deepEqual(checks, { debt: true, irr: "0.00%", date: "yyyy" });
     const db = JSON.parse(await fs.readFile(process.env.FM2_TEST_DB_PATH, "utf8"));
     assert.equal(db.reportTables.length, 27);
     const combinedNames = process.env.FM2_REV4_TEMPLATE_PATH ? null : await page.evaluate(async bytes => {
@@ -103,6 +103,12 @@ try {
       await page.locator("[data-report]").and(page.getByRole("button", { name: table.sheetName, exact: false }))
         .evaluateAll((nodes, name) => nodes.find(node => node.dataset.report === name).click(), table.sheetName);
       const file = await download();
+      if (process.env.FM2_REV4_TEMPLATE_PATH) {
+        execFileSync(process.env.PYTHON || "python3", ["tests/compare_rev4_workbooks.py",
+          process.env.FM2_REV4_TEMPLATE_PATH, file.destination, table.sheetName], { stdio: "inherit" });
+        console.log(`PASS: ${table.sheetName}`);
+        continue;
+      }
       const faults = await page.evaluate(async ({ table, bytes }) => {
         const workbook = new ExcelJS.Workbook();
         await workbook.xlsx.load(new Uint8Array(bytes));

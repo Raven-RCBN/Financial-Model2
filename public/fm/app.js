@@ -2381,7 +2381,7 @@ async function downloadSelectedReport() {
   try {
     const table = reportTableForSheet(selected.sheetName);
     const blob = table?.preserveWorkbookGrid
-      ? await window.FM2ReportExcel.createWorkbookGrid(table)
+      ? await fetchRev4Workbook(selected.sheetName)
       : await window.FM2ReportExcel.create(window.FM2ReportExcel.capture(qs("#reportDetail .report-output"), selected.sheetName, reportExcelValues(selected)));
     downloadBlob(`${slug(selected.sheetName)}.xlsx`, blob);
   } catch (error) {
@@ -2479,6 +2479,13 @@ const rev4ReportOrder = [
   "Harvest Opex", "Mill Opex", "Personnel Opex", "Indirect Cost",
 ];
 
+async function fetchRev4Workbook(sheetName) {
+  const query = sheetName ? `?${new URLSearchParams({ sheetName })}` : "";
+  const response = await fetch(`/api/projects/${PROJECT_ID}/reports-xlsx${query}`);
+  if (!response.ok) throw new Error("The Rev4 workbook is unavailable.");
+  return response.blob();
+}
+
 async function downloadAllReports(event) {
   const button = event.currentTarget;
   if (button.disabled) return;
@@ -2486,9 +2493,7 @@ async function downloadAllReports(event) {
   button.setAttribute("aria-busy", "true");
   button.textContent = "Preparing workbook...";
   try {
-    const response = await fetch(`/api/projects/${PROJECT_ID}/reports-xlsx`);
-    if (!response.ok) throw new Error("The full Rev4 workbook is unavailable.");
-    downloadBlob("FM2-November-Rev4-27-Reports.xlsx", await response.blob());
+    downloadBlob("FM2-November-Rev4-27-Reports.xlsx", await fetchRev4Workbook());
   } catch (error) {
     window.alert(`Excel download failed: ${error.message}`);
   } finally {

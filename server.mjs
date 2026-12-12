@@ -1549,8 +1549,12 @@ async function api(req, res, url) {
   }
   if (req.method === "GET" && child === "reports-xlsx") {
     if (payload.model.sourceRevision !== "nov26-rev4") return notFound(req, res);
-    const workbook = await renderCombinedWorkbook(payload.reportTables);
-    res.setHeader("Content-Disposition", 'attachment; filename="FM2-November-Rev4-27-Reports.xlsx"');
+    const name = url.searchParams.get("sheetName");
+    const tables = name === null ? payload.reportTables : payload.reportTables.filter(table => table.sheetName === name);
+    if (tables.length !== (name === null ? 27 : 1)) return notFound(req, res);
+    const workbook = await renderCombinedWorkbook(tables);
+    const filename = name === null ? "FM2-November-Rev4-27-Reports" : name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}.xlsx"`);
     return send(req, res, 200, workbook, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", { cacheControl: "private, no-store" });
   }
   if (req.method === "GET" && child === "report-pdf") {
