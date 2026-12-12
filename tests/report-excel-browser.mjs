@@ -90,6 +90,9 @@ try {
         const sheet = workbook.getWorksheet(table.sheetName);
         const grid = document.querySelector("#reportDetail .report-output table");
         const failures = [];
+        for (const address of table.whiteFillCells || []) {
+          if (sheet.getCell(address).fill?.fgColor?.argb !== "FFFFFFFF") failures.push([address, "peripheral white fill"]);
+        }
         if (grid.rows.length !== table.rows.length) failures.push("Web row count");
         if (JSON.stringify([...sheet.model.merges].sort()) !== JSON.stringify([...table.merges].sort())) failures.push("Merged ranges");
         for (const row of table.rows) for (const source of row.cells) {

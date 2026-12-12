@@ -716,6 +716,10 @@ def extract_grid(values_wb, styles_wb, sheet_name, config=None):
         merges = list(style_ws.merged_cells.ranges)
         max_row = max([max_row, *(r.max_row for r in merges)])
         max_col = max([max_col, *(r.max_col for r in merges)])
+    whiteFillCells = [
+        cell.coordinate for row in style_ws.iter_rows() for cell in row
+        if (cell.row > max_row or cell.column > max_col) and fill_rgb(cell) == "FFFFFF"
+    ] if preserve else []
     first_data_row = max(config.get("firstDataRow", min_row), min_row)
     rows = []
     for row_number in range(first_data_row, max_row + 1):
@@ -792,7 +796,8 @@ def extract_grid(values_wb, styles_wb, sheet_name, config=None):
         "rowCount": len(rows),
         "columns": columns,
         "rows": rows,
-        **({"preserveWorkbookGrid": True, "merges": [str(r) for r in merges]} if preserve else {}),
+        **({"preserveWorkbookGrid": True, "merges": [str(r) for r in merges],
+            "whiteFillCells": whiteFillCells} if preserve else {}),
     }
 
 

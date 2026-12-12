@@ -157,6 +157,9 @@
       target.hidden = Boolean(column.hidden);
     }
     for (const range of table.merges) sheet.mergeCellsWithoutStyle(range);
+    for (const address of table.whiteFillCells || []) {
+      sheet.getCell(address).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFFFF" } };
+    }
     return new Blob([await workbook.xlsx.writeBuffer()], {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     });
