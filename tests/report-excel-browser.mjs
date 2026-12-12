@@ -101,9 +101,11 @@ try {
           if ((underline || null) !== (source.excelFont.underline || null)) failures.push([source.address, "underline"]);
           if (source.excelStyle?.fillColor === "#FFFFFF" && cell.fill?.fgColor?.argb !== "FFFFFFFF") failures.push([source.address, "white fill"]);
           if (source.value == null) continue;
-          const value = cell.value instanceof Date ? cell.value.toISOString().slice(0, 10) : cell.value;
+          const value = source.timeValue != null && cell.value instanceof Date
+            ? (cell.value.getTime() - Date.UTC(1899, 11, 30)) / 86400000
+            : cell.value instanceof Date ? cell.value.toISOString().slice(0, 10) : cell.value;
           const format = code => (code || "General").replace(/\\([() \-])/g, "$1");
-          if (value !== source.value || format(cell.numFmt) !== format(source.numberFormat)) {
+          if (value !== (source.timeValue ?? source.value) || format(cell.numFmt) !== format(source.numberFormat)) {
             failures.push([source.address, value, source.value, cell.numFmt, source.numberFormat]);
           }
           const style = source.excelStyle || {};

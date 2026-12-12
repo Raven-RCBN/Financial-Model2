@@ -437,6 +437,10 @@ def grid_cell(values_ws, styles_ws, row_number, col):
         cell["numberFormat"] = style_cell.number_format
     if isinstance(value, (date, datetime)):
         cell["dateValue"] = True
+    if isinstance(value, time):
+        cell["timeValue"] = (
+            value.hour * 3600 + value.minute * 60 + value.second + value.microsecond / 1_000_000
+        ) / 86400
     style = excel_style(style_cell)
     if style:
         cell["excelStyle"] = style

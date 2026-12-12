@@ -141,7 +141,7 @@
       if (row.height) sheet.getRow(row.sourceRow).height = row.height;
       for (const source of row.cells) {
         const cell = sheet.getCell(source.address);
-        cell.value = source.dateValue ? new Date(`${source.value}T00:00:00Z`) : source.value;
+        cell.value = source.timeValue ?? (source.dateValue ? new Date(`${source.value}T00:00:00Z`) : source.value);
         cell.numFmt = source.numberFormat;
         const { fillColor, fontColor } = source.excelStyle || {};
         const argb = hex => `FF${hex.slice(1)}`;
