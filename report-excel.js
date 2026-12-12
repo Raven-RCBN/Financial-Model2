@@ -133,9 +133,7 @@
     });
   }
 
-  async function createWorkbookGrid(table) {
-    const ExcelJS = await loadExcel();
-    const workbook = new ExcelJS.Workbook();
+  function addWorkbookGrid(workbook, table) {
     const sheet = workbook.addWorksheet(table.sheetName);
     for (const row of table.rows) {
       if (row.height) sheet.getRow(row.sourceRow).height = row.height;
@@ -160,10 +158,16 @@
     for (const address of table.whiteFillCells || []) {
       sheet.getCell(address).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFFFF" } };
     }
+  }
+
+  async function createWorkbookGrids(tables) {
+    const ExcelJS = await loadExcel();
+    const workbook = new ExcelJS.Workbook();
+    for (const table of tables) addWorkbookGrid(workbook, table);
     return new Blob([await workbook.xlsx.writeBuffer()], {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     });
   }
 
-  window.FM2ReportExcel = { capture, create, createWorkbookGrid };
+  window.FM2ReportExcel = { capture, create, createWorkbookGrids, createWorkbookGrid: table => createWorkbookGrids([table]) };
 })();

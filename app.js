@@ -2471,6 +2471,34 @@ function reportSheets() {
     });
 }
 
+const rev4ReportOrder = [
+  "Summary (US$)", "Valuation", "Balance Sheet", "Financials", "Detail Cashflow",
+  "Year 1 Budget_OPSL", "Fund Requirement", "Insurance", "Debt", "Ha & FFB",
+  "DEV Phase", "OP Phase", "Land & Assessment", "Buildings", "Equipment", "Mills",
+  "Vehicles", "Furniture", "Nursery", "Year 1", "Year 2", "Year 3", "Upkeep Opex",
+  "Harvest Opex", "Mill Opex", "Personnel Opex", "Indirect Cost",
+];
+
+async function downloadAllReports(event) {
+  const button = event.currentTarget;
+  if (button.disabled) return;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.textContent = "Preparing workbook...";
+  try {
+    const tables = rev4ReportOrder.map(reportTableForSheet);
+    if (tables.some(table => !table?.preserveWorkbookGrid)) throw new Error("The full Rev4 report set is unavailable.");
+    const blob = await window.FM2ReportExcel.createWorkbookGrids(tables);
+    downloadBlob("FM2-November-Rev4-27-Reports.xlsx", blob);
+  } catch (error) {
+    window.alert(`Excel download failed: ${error.message}`);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Download All Reports";
+    button.removeAttribute("aria-busy");
+  }
+}
+
 function renderReports() {
   const reports = reportSheets();
   const selected = reports.find((report) => report.sheetName === state.selectedReport) || reports[0];
@@ -2507,6 +2535,9 @@ function renderReports() {
 
   bindClick("#viewReport", openSelectedReport);
   bindClick("#downloadReport", downloadSelectedReport);
+  const all = qs("#downloadAllReports");
+  all.hidden = !rev4ReportOrder.every(name => reportTableForSheet(name)?.preserveWorkbookGrid);
+  bindClick("#downloadAllReports", downloadAllReports);
 
   qsa(".report-card").forEach((button) => {
     button.addEventListener("click", () => {

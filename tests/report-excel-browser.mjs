@@ -48,9 +48,10 @@ try {
   await page.locator('[data-view="dashboards"]').click();
 
   async function download(button = "#downloadReport") {
-    const pending = page.waitForEvent("download");
+    const pending = page.waitForEvent("download", { timeout: 20000 }).catch(error => error);
     await page.locator(button).click();
     const item = await pending;
+    if (item instanceof Error) throw new Error(errors.join("; ") || `${item.message}; button: ${await page.locator(button).textContent()}`);
     assert.ok(item.suggestedFilename().endsWith(".xlsx"));
     const destination = path.join(directory, item.suggestedFilename());
     await item.saveAs(destination);
@@ -65,6 +66,10 @@ try {
     const report = page.locator("#reportDetail .report-output");
     assert.equal(await report.getByText("106,000,000", { exact: true }).count() > 0, true);
     assert.equal(await report.getByText("21.88%", { exact: true }).count() > 0, true);
+    assert.deepEqual(await page.locator("#downloadAllReports").evaluate(button => ({
+      hidden: button.hidden, bound: typeof button.onclick, export: typeof window.FM2ReportExcel?.createWorkbookGrids,
+    })), { hidden: false, bound: "function", export: "function" });
+    const combined = await download("#downloadAllReports");
     const { bytes } = await download();
     const checks = await page.evaluate(async bytes => {
       const workbook = new ExcelJS.Workbook();
@@ -80,6 +85,15 @@ try {
     assert.deepEqual(checks, { debt: true, irr: "0.00%", date: "yyyy" });
     const db = JSON.parse(await fs.readFile(process.env.FM2_TEST_DB_PATH, "utf8"));
     assert.equal(db.reportTables.length, 27);
+    const combinedNames = await page.evaluate(async bytes => {
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(new Uint8Array(bytes));
+      return workbook.worksheets.map(sheet => sheet.name);
+    }, [...combined.bytes]);
+    assert.equal(combinedNames.length, 27);
+    assert.deepEqual([...combinedNames].sort(), db.reportTables.map(t => t.sheetName).sort());
+    assert.deepEqual(combinedNames.slice(0, 5), ["Summary (US$)", "Valuation", "Balance Sheet", "Financials", "Detail Cashflow"]);
+    console.log("PASS: combined 27-tab Rev4 Excel download.");
     for (const table of db.reportTables) {
       await page.locator("[data-report]").and(page.getByRole("button", { name: table.sheetName, exact: false }))
         .evaluateAll((nodes, name) => nodes.find(node => node.dataset.report === name).click(), table.sheetName);
