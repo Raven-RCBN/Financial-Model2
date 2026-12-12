@@ -4,8 +4,24 @@ import io
 import json
 import sys
 from datetime import date, time
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from openpyxl import load_workbook
+from openpyxl.xml.functions import tostring
+
+
+def write_stable_package(workbook, destination):
+    modified = workbook.properties.modified
+    output = io.BytesIO()
+    workbook.save(output)
+    # openpyxl replaces the modification timestamp on every save.
+    workbook.properties.modified = modified
+    with ZipFile(output) as generated, ZipFile(destination, "w") as stable:
+        for name in generated.namelist():
+            data = (tostring(workbook.properties.to_tree()) if name == "docProps/core.xml"
+                    else generated.read(name))
+            entry = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            stable.writestr(entry, data, compress_type=ZIP_DEFLATED)
 
 
 def main(template_path):
@@ -35,9 +51,7 @@ def main(template_path):
             raise ValueError(f"Missing report values for {sheet.title}")
     workbook.defined_names.clear()
     workbook.active = 0
-    output = io.BytesIO()
-    workbook.save(output)
-    sys.stdout.buffer.write(output.getvalue())
+    write_stable_package(workbook, sys.stdout.buffer)
 
 
 if __name__ == "__main__":
