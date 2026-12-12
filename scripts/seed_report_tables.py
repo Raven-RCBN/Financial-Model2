@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import date, datetime, time
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -10,8 +11,8 @@ from openpyxl.utils import get_column_letter
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKBOOK = Path("/Users/admin/Desktop/OPSL_Budget Requisition_Aug26_FINAL_10Aug26.xlsm")
-DB = ROOT / "data" / "plantation-financial-model.db.json"
+WORKBOOK = Path(os.environ.get("FM2_WORKBOOK_PATH", "/Users/admin/Desktop/OPSL_Budget Requisition_Aug26_FINAL_10Aug26.xlsm"))
+DB = Path(os.environ.get("FM2_DB_PATH", ROOT / "data" / "plantation-financial-model.db.json"))
 
 COMPANY_ID = "company_opsl"
 PROJECT_ID = "project_opsl_15000ha_development"
@@ -432,6 +433,10 @@ def grid_cell(values_ws, styles_ws, row_number, col):
         "value": scalar(value),
         "style": cell_style(style_cell, value),
     }
+    if isinstance(value, (int, float, date)) and not isinstance(value, bool):
+        cell["numberFormat"] = style_cell.number_format
+    if isinstance(value, (date, datetime)):
+        cell["dateValue"] = True
     style = excel_style(style_cell)
     if style:
         cell["excelStyle"] = style
@@ -704,6 +709,15 @@ def extract_grid(values_wb, styles_wb, sheet_name, config=None):
     ws = values_wb[sheet_name]
     style_ws = styles_wb[sheet_name]
     min_row, min_col, max_row, max_col = effective_bounds(ws)
+    preserve = config.get("preserveWorkbookGrid", False)
+    merges = []
+    if preserve:
+        min_row = min_col = 1
+        merges = [r for r in style_ws.merged_cells.ranges
+                  if r.min_row <= max_row and r.min_col <= max_col
+                  and ws.cell(r.min_row, r.min_col).value is not None]
+        max_row = max([max_row, *(r.max_row for r in merges)])
+        max_col = max([max_col, *(r.max_col for r in merges)])
     first_data_row = max(config.get("firstDataRow", min_row), min_row)
     rows = []
     for row_number in range(first_data_row, max_row + 1):
@@ -712,21 +726,49 @@ def extract_grid(values_wb, styles_wb, sheet_name, config=None):
         for col in range(min_col, max_col + 1):
             value = ws.cell(row_number, col).value
             has_value = has_value or value not in (None, "")
-            cells.append(grid_cell(ws, style_ws, row_number, col))
-        if has_value:
+            cell = grid_cell(ws, style_ws, row_number, col)
+            if preserve:
+                source = style_ws.cell(row_number, col)
+                cell["numberFormat"] = source.number_format
+                cell["excelFont"] = {
+                    "name": source.font.name, "size": source.font.sz,
+                    "bold": bool(source.font.b), "italic": bool(source.font.i),
+                }
+                cell["alignment"] = {
+                    "horizontal": source.alignment.horizontal,
+                    "vertical": "middle" if source.alignment.vertical == "center" else source.alignment.vertical,
+                    "wrapText": bool(source.alignment.wrap_text),
+                }
+                cell["border"] = {}
+                for edge in ("top", "right", "bottom", "left"):
+                    side = getattr(source.border, edge)
+                    if side and side.style:
+                        rgb = resolve_color(side.color)
+                        cell["border"][edge] = {"style": side.style, **({"color": {"argb": "FF" + rgb}} if rgb else {})}
+            cells.append(cell)
+        if has_value or preserve:
             rows.append(
                 {
                     "sourceRow": row_number,
+                    **({"height": style_ws.row_dimensions[row_number].height} if preserve and row_number in style_ws.row_dimensions else {}),
                     "style": row_style_from_cells(cells),
                     "cells": cells,
                 }
             )
-    rows = trim_grid_tail(rows)
+    if not preserve:
+        rows = trim_grid_tail(rows)
     columns = [
         {"key": get_column_letter(col), "label": get_column_letter(col), "sourceColumn": col}
         for col in range(min_col, max_col + 1)
     ]
-    columns, rows = compact_empty_columns(columns, rows)
+    if not preserve:
+        columns, rows = compact_empty_columns(columns, rows)
+    else:
+        for dimension in style_ws.column_dimensions.values():
+            if dimension.min is None or dimension.max is None:
+                continue
+            for col in columns[dimension.min - 1:dimension.max]:
+                col.update(width=dimension.width, hidden=dimension.hidden)
     title_row, title_col = config.get("titleCell", (min_row, min_col))
     subtitle_row, subtitle_col = config.get("subtitleCell", (title_row + 1, title_col))
     report_row, report_col = config.get("reportTitleCell", (title_row, title_col))
@@ -748,6 +790,7 @@ def extract_grid(values_wb, styles_wb, sheet_name, config=None):
         "rowCount": len(rows),
         "columns": columns,
         "rows": rows,
+        **({"preserveWorkbookGrid": True, "merges": [str(r) for r in merges]} if preserve else {}),
     }
 
 

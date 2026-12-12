@@ -141,6 +141,7 @@ function localReportTable(payload, sheetName) {
 }
 
 function localSyncMetrics(payload) {
+  if (payload.model.sourceRevision === "nov26-rev4") return;
   const metrics = payload.model.metrics;
   metrics.fundingShortfall = Number(metrics.committedSources || 0) - Number(metrics.totalDevelopmentExpenditure || 0);
   payload.ratios = {
@@ -1981,6 +1982,24 @@ function excelTitleStyleAttr(style) {
   return style?.fillColor ? excelStyleAttr(style) : "";
 }
 
+function formatWorkbookGridValue(cell) {
+  const { value, numberFormat: format, dateValue } = cell;
+  if (!format || value == null) return null;
+  if (dateValue) return format.toLowerCase() === "yyyy" ? value.slice(0, 4) : value;
+  if (typeof value !== "number" || format === "General") return null;
+  const sections = format.split(";");
+  const pattern = sections[value < 0 && sections.length > 1 ? 1 : value === 0 && sections.length > 2 ? 2 : 0];
+  if (pattern === '"-"') return "-";
+  const digits = pattern.match(/\.([0#]+)/)?.[1] || "";
+  const percent = pattern.includes("%");
+  const absolute = new Intl.NumberFormat("en-US", {
+    useGrouping: pattern.includes("#,##"),
+    minimumFractionDigits: digits.replace(/#/g, "").length,
+    maximumFractionDigits: digits.length,
+  }).format(Math.abs(value) * (percent ? 100 : 1)) + (percent ? "%" : "");
+  return value < 0 ? (pattern.includes("(") ? `(${absolute})` : `-${absolute}`) : absolute;
+}
+
 function formatReportNumber(value) {
   if (value === null || value === undefined || value === "") return "-";
   const number = Number(String(value).replaceAll(",", ""));
@@ -2077,6 +2096,7 @@ function trimDisplayColumns(columns, rows) {
 }
 
 function displayWorkbookGrid(table) {
+  if (table.preserveWorkbookGrid) return { columns: table.columns, rows: table.rows, compacted: false };
   const startColumn = reportDisplayStartColumn(table);
   const firstColumn = table.columns?.[0]?.sourceColumn || 0;
   if (startColumn <= firstColumn) {
@@ -2154,24 +2174,42 @@ function renderWorkbookReportTable(table) {
 function renderWorkbookGridTable(table) {
   const header = reportHeaderDetails(table);
   const display = displayWorkbookGrid(table);
+  const merged = new Map();
+  for (const range of table.merges || []) {
+    const [start, end] = range.split(":");
+    if (!end) continue;
+    const top = Number(start.match(/\d+$/)[0]);
+    const bottom = Number(end.match(/\d+$/)[0]);
+    const left = sourceColumnFromAddress(start);
+    const right = sourceColumnFromAddress(end);
+    for (let row = top; row <= bottom; row++) {
+      for (let col = left; col <= right; col++) {
+        merged.set(`${row}:${col}`, row === top && col === left
+          ? ` colspan="${right - left + 1}" rowspan="${bottom - top + 1}"` : false);
+      }
+    }
+  }
   return `
     <section class="report-output workbook-report">
-      <div class="workbook-report-title"${excelTitleStyleAttr(table.titleStyle)}>
+      ${table.preserveWorkbookGrid ? "" : `<div class="workbook-report-title"${excelTitleStyleAttr(table.titleStyle)}>
         <strong>${header.title}</strong>
         <span>${header.subtitle}</span>
         <b>${header.meta}</b>
-      </div>
+      </div>`}
       <div class="financial-grid-scroll">
         <table class="financial-grid worksheet-grid ${table.presentation || ""} ${display.compacted ? "compact-report-grid" : ""}">
           <tbody>
             ${display.rows.map((row) => `
               <tr class="${row.style || "line"} ${workbookRowClass(row)}">
                 ${(row.cells || []).map((cell, index) => {
+                  const span = merged.get(`${row.sourceRow}:${index + 1}`);
+                  if (span === false) return "";
                   const style = cell.style || "";
                   const numeric = style.includes("number") || Number.isFinite(Number(String(cell.value ?? "").replaceAll(",", "")));
                   const negative = style.includes("negative") || Number(String(cell.value ?? "").replaceAll(",", "")) < 0;
-                  const value = numeric ? formatReportNumber(cell.value) : (cell.value ?? "");
-                  return `<td class="${index === 0 ? "sticky-label" : ""} ${style} ${negative ? "negative" : ""}"${excelStyleAttr(cell.excelStyle)}>${escapeHtml(value)}</td>`;
+                  const value = formatWorkbookGridValue(cell) ?? (table.preserveWorkbookGrid
+                    ? (cell.value ?? "") : numeric ? formatReportNumber(cell.value) : (cell.value ?? ""));
+                  return `<td${span || ""} class="${index === 0 ? "sticky-label" : ""} ${style} ${negative ? "negative" : ""}" data-excel-format="${escapeHtml(cell.numberFormat || "")}"${excelStyleAttr(cell.excelStyle)}>${escapeHtml(value)}</td>`;
                 }).join("")}
               </tr>
             `).join("")}
@@ -2301,7 +2339,8 @@ function reportExcelValues(selected) {
   if (output.type === "workbook-table") {
     const table = output.table;
     if (table.kind === "worksheet-grid") {
-      return displayWorkbookGrid(table).rows.map(row => (row.cells || []).map(cell => numeric(cell.value)));
+      return displayWorkbookGrid(table).rows.map(row => (row.cells || []).map(cell =>
+        cell.dateValue ? new Date(`${cell.value}T00:00:00Z`) : numeric(cell.value)));
     }
     const rows = table.rows.flatMap((row) => {
       const values = [row.label, numeric(row.percent), numeric(row.total), ...(row.values || []).map(value => numeric(reportDisplayValue(table, row, value)))];
@@ -2340,8 +2379,10 @@ async function downloadSelectedReport() {
   reportDownloadPending = true;
   buttons.forEach(button => { button.disabled = true; button.setAttribute("aria-busy", "true"); });
   try {
-    const snapshot = window.FM2ReportExcel.capture(qs("#reportDetail .report-output"), selected.sheetName, reportExcelValues(selected));
-    const blob = await window.FM2ReportExcel.create(snapshot);
+    const table = reportTableForSheet(selected.sheetName);
+    const blob = table?.preserveWorkbookGrid
+      ? await window.FM2ReportExcel.createWorkbookGrid(table)
+      : await window.FM2ReportExcel.create(window.FM2ReportExcel.capture(qs("#reportDetail .report-output"), selected.sheetName, reportExcelValues(selected)));
     downloadBlob(`${slug(selected.sheetName)}.xlsx`, blob);
   } catch (error) {
     window.alert(`Excel download failed: ${error.message || "Please try again."}`);

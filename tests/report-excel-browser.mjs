@@ -8,10 +8,11 @@ import path from "node:path";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), "fm2-excel-test-"));
-await fs.copyFile("data/plantation-financial-model.db.json", path.join(directory, "db.json"));
+await fs.copyFile(process.env.FM2_TEST_DB_PATH || "data/plantation-financial-model.db.json", path.join(directory, "db.json"));
 const base = "http://127.0.0.1:43193", origin = "https://fm2.digitalpalm.ai";
 const child = spawn(process.execPath, ["server.mjs"], {
-  env: { ...process.env, PORT: "43193", FM2_DB_PATH: path.join(directory, "db.json"), FM2_AUTH_USER: "finance-test",
+  env: { ...process.env, PORT: "43193", FM2_DB_PATH: path.join(directory, "db.json"),
+    FM2_ADMIN_USER: "admin-test", FM2_ADMIN_PASSWORD: "Synthetic-Calculation-Test-Only", FM2_AUTH_USER: "finance-test",
     FM2_AUTH_PASSWORD: "Synthetic-Excel-Test-Only", FM2_AUDIT_FREEZE: "0", FM2_MONGODB_URI: "", MONGODB_URI: "" },
   stdio: ["ignore", "pipe", "pipe"],
 });
@@ -59,6 +60,101 @@ try {
     return { destination, bytes };
   }
 
+  if (process.env.FM2_TEST_DB_PATH) {
+    await page.locator('[data-report="Summary (US$)"]').click();
+    const report = page.locator("#reportDetail .report-output");
+    assert.equal(await report.getByText("106,000,000", { exact: true }).count() > 0, true);
+    assert.equal(await report.getByText("21.88%", { exact: true }).count() > 0, true);
+    const { bytes } = await download();
+    const checks = await page.evaluate(async bytes => {
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(new Uint8Array(bytes));
+      const result = {};
+      workbook.worksheets[0].eachRow(row => row.eachCell(cell => {
+        if (cell.value === 106000000) result.debt = true;
+        if (typeof cell.value === "number" && Math.abs(cell.value - 0.2188399741763427) < 1e-12) result.irr = cell.numFmt;
+        if (cell.value instanceof Date && cell.value.toISOString().startsWith("2026-07-01")) result.date = cell.numFmt;
+      }));
+      return result;
+    }, [...bytes]);
+    assert.deepEqual(checks, { debt: true, irr: "0.00%", date: "yyyy" });
+    const db = JSON.parse(await fs.readFile(process.env.FM2_TEST_DB_PATH, "utf8"));
+    assert.equal(db.reportTables.length, 27);
+    for (const table of db.reportTables) {
+      await page.locator("[data-report]").and(page.getByRole("button", { name: table.sheetName, exact: false }))
+        .evaluateAll((nodes, name) => nodes.find(node => node.dataset.report === name).click(), table.sheetName);
+      const file = await download();
+      const faults = await page.evaluate(async ({ table, bytes }) => {
+        const workbook = new ExcelJS.Workbook();
+        await workbook.xlsx.load(new Uint8Array(bytes));
+        const sheet = workbook.getWorksheet(table.sheetName);
+        const grid = document.querySelector("#reportDetail .report-output table");
+        const failures = [];
+        if (grid.rows.length !== table.rows.length) failures.push("Web row count");
+        if (JSON.stringify([...sheet.model.merges].sort()) !== JSON.stringify([...table.merges].sort())) failures.push("Merged ranges");
+        for (const row of table.rows) for (const source of row.cells) {
+          if (source.value == null) continue;
+          const cell = sheet.getCell(source.address);
+          const value = cell.value instanceof Date ? cell.value.toISOString().slice(0, 10) : cell.value;
+          const format = code => (code || "General").replace(/\\([() \-])/g, "$1");
+          if (value !== source.value || format(cell.numFmt) !== format(source.numberFormat)) {
+            failures.push([source.address, value, source.value, cell.numFmt, source.numberFormat]);
+          }
+          const style = source.excelStyle || {};
+          if (style.fillColor && cell.fill?.fgColor?.argb !== "FF" + style.fillColor.slice(1)) failures.push([source.address, "fill"]);
+          if (style.fontColor && cell.font?.color?.argb !== "FF" + style.fontColor.slice(1)) failures.push([source.address, "font colour"]);
+          if (Boolean(cell.font?.bold) !== source.excelFont.bold) failures.push([source.address, "bold"]);
+          if (Boolean(cell.font?.italic) !== source.excelFont.italic) failures.push([source.address, "italic"]);
+          if (source.excelFont.name && cell.font?.name !== source.excelFont.name) failures.push([source.address, "font family"]);
+          if (source.excelFont.size && cell.font?.size !== source.excelFont.size) failures.push([source.address, "font size"]);
+          for (const axis of ["horizontal", "vertical"]) {
+            if (source.alignment?.[axis] && cell.alignment?.[axis] !== source.alignment[axis]) failures.push([source.address, axis]);
+          }
+          if (Boolean(cell.alignment?.wrapText) !== Boolean(source.alignment?.wrapText)) failures.push([source.address, "wrap"]);
+          for (const [edge, border] of Object.entries(source.border || {})) {
+            if (cell.border?.[edge]?.style !== border.style) failures.push([source.address, edge]);
+          }
+        }
+        return failures.slice(0, 10);
+      }, { table, bytes: [...file.bytes] });
+      assert.deepEqual(faults, [], table.sheetName);
+      console.log(`PASS: ${table.sheetName}`);
+    }
+    assert.deepEqual(errors, []);
+    console.log("PASS: Rev4 Summary report and Excel debt, IRR and date.");
+    if (process.env.FM2_TEST_RECALCULATION === "1") {
+      const admin = await fetch(base + "/login", { method: "POST", redirect: "manual",
+        body: new URLSearchParams({ userid: "admin-test", password: "Synthetic-Calculation-Test-Only" }) });
+      assert.equal(admin.status, 303);
+      const response = await fetch(base + "/api/projects/" + db.projects[0].id + "/calculation-run", {
+        method: "POST", headers: { cookie: admin.headers.get("set-cookie").split(";")[0] },
+      });
+      assert.equal(response.status, 200);
+      const after = JSON.parse(await fs.readFile(path.join(directory, "db.json"), "utf8"));
+      assert.deepEqual(after.transactions, db.transactions);
+      const changedTargets = {
+        "Year 1 Budget_OPSL": ["A1", "D3", "G3"],
+        "Year 1": ["K1"], "Year 2": ["K1"], "Year 3": ["K1"],
+      };
+      for (const [name, addresses] of Object.entries(changedTargets)) {
+        for (const address of addresses) {
+          const rule = after.formulaRules.find(r => r.sheetName === name && r.cell === address);
+          const source = db.reportTables.find(t => t.sheetName === name).rows.flatMap(r => r.cells).find(c => c.address === address);
+          assert.equal(rule.calculationStatus, "calculated", `${name}!${address}`);
+          assert.equal(rule.lastCalculatedValue, source.value, `${name}!${address}`);
+        }
+      }
+      const changes = [];
+      for (const [i, table] of db.reportTables.entries()) {
+        for (const [j, row] of table.rows.entries()) {
+          for (const [k, source] of row.cells.entries()) {
+            if (source.value !== after.reportTables[i].rows[j].cells[k].value) changes.push(`${table.sheetName}!${source.address}`);
+          }
+        }
+      }
+      assert.equal(changes.length, 0, `FM2 recalculation changed ${changes.length} cells: ${changes.slice(0, 12).join(", ")}`);
+    }
+  } else {
   await page.locator('[data-report="Balance Sheet"]').click();
   const first = await download();
   // Independently compare every exported cell to the report currently on screen,
@@ -162,6 +258,7 @@ try {
   await context.unrouteAll({ behavior: "wait" });
   console.log(`PASS: ${names.length} reports, main and preview XLSX downloads, values/styles/all periods, frozen headings, numeric precision and inert text.`);
   console.log(`Test downloads and screenshot: ${directory}`);
+  }
 } finally {
   await browser?.close();
   child.kill();

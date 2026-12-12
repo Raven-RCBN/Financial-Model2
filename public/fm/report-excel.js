@@ -83,9 +83,10 @@
         if (cell.colSpan === 1) widths[start] = Math.max(widths[start], (cell.getBoundingClientRect().width - 5) / 7);
         const text = cell.textContent.trim();
         const raw = values[index]?.[cellIndex];
-        const value = typeof raw === "number" && Number.isFinite(raw) ? raw : (text || null);
+        const value = raw instanceof Date || (typeof raw === "number" && Number.isFinite(raw)) ? raw : (text || null);
         const style = styleOf(cell);
-        if (typeof value === "number") style.numFmt = numberFormat(value, text);
+        if (cell.dataset.excelFormat) style.numFmt = cell.dataset.excelFormat;
+        else if (typeof value === "number") style.numFmt = numberFormat(value, text);
         return { column: start + 1, span: cell.colSpan, value, style };
       });
       return { cells, height: row.getBoundingClientRect().height * 0.75 };
@@ -132,5 +133,34 @@
     });
   }
 
-  window.FM2ReportExcel = { capture, create };
+  async function createWorkbookGrid(table) {
+    const ExcelJS = await loadExcel();
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet(table.sheetName);
+    for (const row of table.rows) {
+      if (row.height) sheet.getRow(row.sourceRow).height = row.height;
+      for (const source of row.cells) {
+        const cell = sheet.getCell(source.address);
+        cell.value = source.dateValue ? new Date(`${source.value}T00:00:00Z`) : source.value;
+        cell.numFmt = source.numberFormat;
+        const { fillColor, fontColor } = source.excelStyle || {};
+        const argb = hex => `FF${hex.slice(1)}`;
+        cell.font = { ...source.excelFont, ...(fontColor && { color: { argb: argb(fontColor) } }) };
+        if (fillColor) cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: argb(fillColor) } };
+        if (source.alignment) cell.alignment = source.alignment;
+        if (source.border) cell.border = source.border;
+      }
+    }
+    for (const column of table.columns) {
+      const target = sheet.getColumn(column.sourceColumn);
+      if (column.width) target.width = column.width;
+      target.hidden = Boolean(column.hidden);
+    }
+    for (const range of table.merges) sheet.mergeCellsWithoutStyle(range);
+    return new Blob([await workbook.xlsx.writeBuffer()], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+  }
+
+  window.FM2ReportExcel = { capture, create, createWorkbookGrid };
 })();

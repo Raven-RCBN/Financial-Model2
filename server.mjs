@@ -327,9 +327,9 @@ function calculateOutputs(model) {
   const m = model.metrics;
   const committedSources = Number(m.committedSources || 0);
   const totalDevelopmentExpenditure = Number(m.totalDevelopmentExpenditure || 0);
-  const fundingShortfall = committedSources - totalDevelopmentExpenditure;
-  const debt = 0;
-  const equity = committedSources;
+  const fundingShortfall = model.sourceRevision === "nov26-rev4" ? m.fundingShortfall : committedSources - totalDevelopmentExpenditure;
+  const debt = Number(m.assumedDebt || 0);
+  const equity = Number(m.equity ?? committedSources);
   const totalAssets = totalDevelopmentExpenditure;
   const currentAssets = Number(m.augCurrentCashBalance || 0);
   const currentLiabilities = Math.max(Math.abs(fundingShortfall), 1);
@@ -827,6 +827,7 @@ function syncReportTablesWithMetrics(db, projectId) {
   if (!model) return;
   const calculated = calculateOutputs(model);
   const metrics = calculated.metrics;
+  if (model.sourceRevision === "nov26-rev4") return;
   const tableByName = new Map(
     (db.reportTables || [])
       .filter((table) => table.projectId === projectId)

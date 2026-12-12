@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -8,9 +9,9 @@ from openpyxl import load_workbook
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKBOOK = Path("/Users/admin/Desktop/OPSL_Budget Requisition_Aug26_FINAL_10Aug26.xlsm")
+WORKBOOK = Path(os.environ.get("FM2_WORKBOOK_PATH", "/Users/admin/Desktop/OPSL_Budget Requisition_Aug26_FINAL_10Aug26.xlsm"))
 ANALYSIS = ROOT / "public" / "workbook-analysis.json"
-DB = ROOT / "data" / "plantation-financial-model.db.json"
+DB = Path(os.environ.get("FM2_DB_PATH", ROOT / "data" / "plantation-financial-model.db.json"))
 
 COMPANY_ID = "company_opsl"
 PROJECT_ID = "project_opsl_15000ha_development"
