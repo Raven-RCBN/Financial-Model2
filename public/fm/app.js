@@ -2486,10 +2486,9 @@ async function downloadAllReports(event) {
   button.setAttribute("aria-busy", "true");
   button.textContent = "Preparing workbook...";
   try {
-    const tables = rev4ReportOrder.map(reportTableForSheet);
-    if (tables.some(table => !table?.preserveWorkbookGrid)) throw new Error("The full Rev4 report set is unavailable.");
-    const blob = await window.FM2ReportExcel.createWorkbookGrids(tables);
-    downloadBlob("FM2-November-Rev4-27-Reports.xlsx", blob);
+    const response = await fetch(`/api/projects/${PROJECT_ID}/reports-xlsx`);
+    if (!response.ok) throw new Error("The full Rev4 workbook is unavailable.");
+    downloadBlob("FM2-November-Rev4-27-Reports.xlsx", await response.blob());
   } catch (error) {
     window.alert(`Excel download failed: ${error.message}`);
   } finally {

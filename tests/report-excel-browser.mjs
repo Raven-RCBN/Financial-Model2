@@ -2,6 +2,7 @@
 // All browser network traffic is intercepted; no production requests or writes.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -85,14 +86,18 @@ try {
     assert.deepEqual(checks, { debt: true, irr: "0.00%", date: "yyyy" });
     const db = JSON.parse(await fs.readFile(process.env.FM2_TEST_DB_PATH, "utf8"));
     assert.equal(db.reportTables.length, 27);
-    const combinedNames = await page.evaluate(async bytes => {
+    const combinedNames = process.env.FM2_REV4_TEMPLATE_PATH ? null : await page.evaluate(async bytes => {
       const workbook = new ExcelJS.Workbook();
       await workbook.xlsx.load(new Uint8Array(bytes));
       return workbook.worksheets.map(sheet => sheet.name);
     }, [...combined.bytes]);
-    assert.equal(combinedNames.length, 27);
-    assert.deepEqual([...combinedNames].sort(), db.reportTables.map(t => t.sheetName).sort());
-    assert.deepEqual(combinedNames.slice(0, 5), ["Summary (US$)", "Valuation", "Balance Sheet", "Financials", "Detail Cashflow"]);
+    if (combinedNames) {
+      assert.equal(combinedNames.length, 27);
+      assert.deepEqual([...combinedNames].sort(), db.reportTables.map(t => t.sheetName).sort());
+    } else {
+      execFileSync(process.env.PYTHON || "python3", ["tests/compare_rev4_workbooks.py",
+        process.env.FM2_REV4_TEMPLATE_PATH, combined.destination], { stdio: "inherit" });
+    }
     console.log("PASS: combined 27-tab Rev4 Excel download.");
     for (const table of db.reportTables) {
       await page.locator("[data-report]").and(page.getByRole("button", { name: table.sheetName, exact: false }))

@@ -4,7 +4,7 @@ const advisorySso = createAdvisorySso();
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 
@@ -14,6 +14,21 @@ const cpoCachePath = path.join(__dirname, "public-cpo-data.json");
 const publicRoot = __dirname;
 const port = Number(process.env.PORT || 4173);
 const pythonPath = process.env.PYTHON || "python3";
+const rev4TemplatePath = process.env.FM2_REV4_TEMPLATE_PATH || "/var/lib/fm2/november-rev4-template.xlsm";
+
+function renderCombinedWorkbook(tables) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(pythonPath, [path.join(__dirname, "scripts", "render_rev4_workbook.py"), rev4TemplatePath], {
+      stdio: ["pipe", "pipe", "ignore"], timeout: 30000,
+    });
+    const chunks = [];
+    child.stdout.on("data", chunk => chunks.push(chunk));
+    child.stdin.on("error", reject);
+    child.on("error", reject);
+    child.on("close", code => code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error("Combined report workbook could not be prepared.")));
+    child.stdin.end(JSON.stringify(tables));
+  });
+}
 const brandLogoDir = path.join(__dirname, "public");
 const mirroredBrandLogoDir = path.join(__dirname, "public", "fm", "public");
 
@@ -1531,6 +1546,12 @@ async function api(req, res, url) {
   if (req.method === "GET" && child === "reports") {
     const records = filterCollection(payload.reportSnapshots, url, ["sheetName", "dimensions", "status"]);
     return send(req, res, 200, pageItems(records, url, 20, 100));
+  }
+  if (req.method === "GET" && child === "reports-xlsx") {
+    if (payload.model.sourceRevision !== "nov26-rev4") return notFound(req, res);
+    const workbook = await renderCombinedWorkbook(payload.reportTables);
+    res.setHeader("Content-Disposition", 'attachment; filename="FM2-November-Rev4-27-Reports.xlsx"');
+    return send(req, res, 200, workbook, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", { cacheControl: "private, no-store" });
   }
   if (req.method === "GET" && child === "report-pdf") {
     const sheetName = url.searchParams.get("sheetName");
