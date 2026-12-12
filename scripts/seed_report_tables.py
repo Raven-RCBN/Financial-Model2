@@ -748,6 +748,7 @@ def extract_grid(values_wb, styles_wb, sheet_name, config=None):
                     "horizontal": source.alignment.horizontal,
                     "vertical": "middle" if source.alignment.vertical == "center" else source.alignment.vertical,
                     "wrapText": bool(source.alignment.wrap_text),
+                    **({"indent": int(source.alignment.indent)} if source.alignment.indent else {}),
                 }
                 cell["border"] = {}
                 for edge in ("top", "right", "bottom", "left"):

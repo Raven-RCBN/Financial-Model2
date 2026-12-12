@@ -97,6 +97,7 @@ try {
         if (JSON.stringify([...sheet.model.merges].sort()) !== JSON.stringify([...table.merges].sort())) failures.push("Merged ranges");
         for (const row of table.rows) for (const source of row.cells) {
           const cell = sheet.getCell(source.address);
+          if ((cell.alignment?.indent || 0) !== (source.alignment?.indent || 0)) failures.push([source.address, "indent"]);
           const underline = cell.font?.underline === true ? "single" : cell.font?.underline;
           if ((underline || null) !== (source.excelFont.underline || null)) failures.push([source.address, "underline"]);
           if (source.excelStyle?.fillColor === "#FFFFFF" && cell.fill?.fgColor?.argb !== "FFFFFFFF") failures.push([source.address, "white fill"]);
