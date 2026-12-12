@@ -713,9 +713,7 @@ def extract_grid(values_wb, styles_wb, sheet_name, config=None):
     merges = []
     if preserve:
         min_row = min_col = 1
-        merges = [r for r in style_ws.merged_cells.ranges
-                  if r.min_row <= max_row and r.min_col <= max_col
-                  and ws.cell(r.min_row, r.min_col).value is not None]
+        merges = list(style_ws.merged_cells.ranges)
         max_row = max([max_row, *(r.max_row for r in merges)])
         max_col = max([max_col, *(r.max_col for r in merges)])
     first_data_row = max(config.get("firstDataRow", min_row), min_row)
@@ -734,6 +732,10 @@ def extract_grid(values_wb, styles_wb, sheet_name, config=None):
                     "name": source.font.name, "size": source.font.sz,
                     "bold": bool(source.font.b), "italic": bool(source.font.i),
                 }
+                if source.font.u:
+                    cell["excelFont"]["underline"] = source.font.u
+                if fill_rgb(source) == "FFFFFF":
+                    cell.setdefault("excelStyle", {})["fillColor"] = "#FFFFFF"
                 cell["alignment"] = {
                     "horizontal": source.alignment.horizontal,
                     "vertical": "middle" if source.alignment.vertical == "center" else source.alignment.vertical,

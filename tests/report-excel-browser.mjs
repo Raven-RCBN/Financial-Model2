@@ -93,8 +93,11 @@ try {
         if (grid.rows.length !== table.rows.length) failures.push("Web row count");
         if (JSON.stringify([...sheet.model.merges].sort()) !== JSON.stringify([...table.merges].sort())) failures.push("Merged ranges");
         for (const row of table.rows) for (const source of row.cells) {
-          if (source.value == null) continue;
           const cell = sheet.getCell(source.address);
+          const underline = cell.font?.underline === true ? "single" : cell.font?.underline;
+          if ((underline || null) !== (source.excelFont.underline || null)) failures.push([source.address, "underline"]);
+          if (source.excelStyle?.fillColor === "#FFFFFF" && cell.fill?.fgColor?.argb !== "FFFFFFFF") failures.push([source.address, "white fill"]);
+          if (source.value == null) continue;
           const value = cell.value instanceof Date ? cell.value.toISOString().slice(0, 10) : cell.value;
           const format = code => (code || "General").replace(/\\([() \-])/g, "$1");
           if (value !== source.value || format(cell.numFmt) !== format(source.numberFormat)) {
