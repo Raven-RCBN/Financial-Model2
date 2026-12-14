@@ -159,6 +159,15 @@ class AnnualReportTests(unittest.TestCase):
        self.assertIn(company,repeat);self.assertEqual(pdf.metadata['/AuditReportYear'],year)
        self.assertIn('Repeat issues',texts[1]);self.assertTrue(any(('Draft finding 1' if draft else 'Finding 1') in t for t in texts[chart+2:]))
        if not draft:self.assertNotIn('DRAFT',''.join(texts));self.assertIn('F I N A L',texts[0])
+ def test_download_sorts_and_labels_audit_areas_in_both_modes(self):
+    for draft in [True,False]:
+     entries=[]
+     for i,area in enumerate(['Area 10','2019A','Area 2','2018','2019A']):
+      e=row(i,'HRA',status='Draft' if draft else 'Closed',area=area);e['finding']=f'1. AREA_MARKER_{i}';entries.append(e)
+     pdf=render(entries,draft);pages=[p.extract_text() for p in pdf.pages];finding_pages=[t for t in pages if re.search(r'(?:Draft finding|Finding) \d+ \|',t)]
+     for page,i in zip(finding_pages,[3,1,4,2,0]):
+      self.assertIn(f'AREA_MARKER_{i}',page);self.assertIn('Audit area: '+entries[i]['area'],page)
+     self.assertIn('HRA - 2018',finding_pages[0]);self.assertIn('HRA - 2019A',finding_pages[1])
  def test_imported_narrative_regenerated_without_modifying_original_pdf(self):
     with tempfile.TemporaryDirectory() as folder:
      writer=PdfWriter();writer.add_blank_page(width=595,height=842);original=Path(folder)/'original.pdf'

@@ -439,6 +439,11 @@ def risk_chart_pages(summary,company,year,draft,settings,first_page):
         diagnostics.extend(positions);c.showPage()
     c.save();return buffer.getvalue(),diagnostics
 
+def audit_area_sort_key(entry):
+    def natural(value):return tuple((1,int(part)) if part.isdigit() else (0,part.casefold()) for part in re.split(r'(\d+)',value))
+    area=str(entry.get('area') or '').strip()
+    return (natural(str(entry.get('department') or 'Unassigned')),not bool(area),natural(area),entry.get('capturedAt') or '',entry.get('id') or '')
+
 def build(payload):
     draft=payload.get('draftReport') is True
     entries=[e for e in payload.get('entries',[]) if (e.get('status')=='Draft')==draft]
@@ -446,16 +451,20 @@ def build(payload):
     year=annual_year(payload,entries);settings=payload.get('reportSettings') or {};company=str(payload.get('auditEntity') or settings.get('auditClientName') or 'Audit')
     if any(e.get('entity') and e['entity']!=company for e in entries):raise ValueError('Export one company at a time.')
     source_integrity(payload,entries)
-    entries=sorted(entries,key=lambda e:((e.get('department') or 'Unassigned').casefold(),str(e.get('area') or '').strip().casefold(),e.get('capturedAt') or '',e.get('id') or ''))
+    entries=sorted(entries,key=audit_area_sort_key)
     summary=report_summary(entries)
     styles=getSampleStyleSheet();styles.add(ParagraphStyle(name='Body',fontName='Helvetica',fontSize=10,leading=14,spaceAfter=9,textColor=INK));styles.add(ParagraphStyle(name='Caption',fontName='Helvetica',fontSize=9,leading=12,spaceAfter=8,textColor=INK,alignment=1));styles.add(ParagraphStyle(name='Small',fontName='Helvetica',fontSize=8,leading=10,spaceAfter=5,textColor=INK))
     story=[Spacer(1,1)]
     previous=None
     for index,e in enumerate(entries,1):
         story.append(PageBreak());department=e.get('department') or 'Unassigned'
-        if department!=previous:story.append(paragraph(department,styles['Title']));previous=department
+        area=str(e.get('area') or '').strip();group=(department,area)
+        if group!=previous:
+            display_area=re.sub(r'^'+re.escape(department)+r'\s*[-–:]\s*','',area,flags=re.I)
+            title=department+(' - '+display_area if display_area and display_area.casefold()!=department.casefold() else '')
+            story.append(paragraph(title,styles['Title']));previous=group
         heading=paragraph(('Draft finding ' if draft else 'Finding ')+str(index)+' | Priority: '+str(e.get('priority') or 'Unrated'),styles['Heading2']);heading.section_info=dict(id=str(e.get('id') or index),department=department,area=str(e.get('area') or '').strip(),title=section_title(e),index=index);story.append(heading)
-        story.append(paragraph('Company: '+company,styles['Body']));append_finding(story,e,styles)
+        story.extend([paragraph('Company: '+company,styles['Body']),paragraph('Audit area: '+(area or 'Not specified'),styles['Body'])]);append_finding(story,e,styles)
     class AnnualDocument(SimpleDocTemplate):
         def afterFlowable(self,flowable):
             if hasattr(flowable,'section_info'):self.sections.append({**flowable.section_info,'start':self.page})
