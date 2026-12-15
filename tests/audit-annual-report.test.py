@@ -35,7 +35,7 @@ class AnnualReportTests(unittest.TestCase):
     pdf=render([row(1,'Security'),row(2,'Accounts'),row(3,'Accounts')]);t=text(pdf)
     starts={}
     for i,page in enumerate(pdf.pages):
-     match=re.search(r'Draft finding (\d+)\s*\|',page.extract_text())
+     match=re.search(r'Draft issue (\d+)\s*\|',page.extract_text())
      if match:starts[int(match[1])]=i
     self.assertEqual(len(starts),3);targets=[]
     for page in pdf.pages:
@@ -118,47 +118,42 @@ class AnnualReportTests(unittest.TestCase):
  def test_generated_observation_title_is_not_repeated_under_finding_heading(self):
     for draft in [True,False]:
      entry=row(1,status='Draft' if draft else 'Open');entry['finding']='1. Availability of light vehicles.\n2. Other observations.'
-     pdf=render([entry],draft);body=next(p.extract_text() for p in pdf.pages if ('Draft finding 1' if draft else 'Finding 1') in p.extract_text())
+     pdf=render([entry],draft);body=next(p.extract_text() for p in pdf.pages if ('Draft issue 1' if draft else 'Issue 1') in p.extract_text())
      self.assertEqual(body.count('Availability of light vehicles'),1)
      before_observations=body.split('Observations / Findings')[0]
      self.assertNotIn('Availability of light vehicles',before_observations)
      self.assertIn('Company: Synthetic Estate',before_observations)
- def test_repeat_issues_match_observations_only_and_follow_chart(self):
-    for draft in [True,False]:
-     entry=row(1,status='Draft' if draft else 'Open');entry['finding']='1. First point.\nRepeat ISSUE: repair still outstanding (Images 1, 2).\n2. Normal finding.\n3. Another repeat issues item.';entry['location']='SECRET_LOCATION';entry['recommendation']='Recommendation only repeat issue'
-     pdf=render([entry],draft);pages=[p.extract_text() for p in pdf.pages]
-     chart=next(i for i,t in enumerate(pages) if 'Overall Audit Findings' in t);repeat=pages[chart+1]
-     self.assertIn('Repeat Issues by Department:',repeat);self.assertIn('First point',repeat);self.assertIn('Another item',repeat)
-     for excluded in ['Normal finding','SECRET_LOCATION','Images 1','Recommendation only']:self.assertNotIn(excluded,repeat)
-     self.assertEqual(len(r.repeat_issue_groups([entry])['Fleet']),2)
-     self.assertEqual(r.repeat_issue_groups([dict(finding='1. Not repeated.',recommendation='repeat issue')]),{})
- def test_repeat_issues_long_table_paginates_with_contents_links(self):
-    e=row(1);e['finding']='\n'.join(f'{i}. Unique topic {i} repeat issue '+('Unresolved upkeep. '*15) for i in range(1,35))
-    pdf=render([e]);pages=[p.extract_text() for p in pdf.pages];chart=next(i for i,t in enumerate(pages) if 'Overall Audit Findings' in t)
-    finding=next(i for i,t in enumerate(pages) if 'Draft finding 1' in t)
-    self.assertGreater(finding-chart,2);self.assertIn('34.',pages[finding-1]);self.assertIn('Repeat issues',pages[1])
- def test_similar_repeat_topics_combine_only_within_department(self):
-    groups={'Plantation':['Wire mesh not fixed properly. Repeat issue.','Wire mesh left open. Repeat issue.','Wire mesh too tight. Repeat issue.','Volunteer oil palms not removed. Repeat issue.'], 'Other':['Wire mesh left open. Repeat issue.'], 'Unknown':['Repeated original heading. Repeat issue.','Repeated original heading. Repeat issue.','Different problem. Repeat issue.']}
-    result=r.consolidate_repeat_issues(groups)
-    self.assertEqual(len(result['Plantation']),3);self.assertEqual(len(result['Other']),1);self.assertEqual(len(result['Unknown']),2)
-    self.assertTrue(any('too tightly' in issue for issue in result['Plantation']))
-    self.assertEqual(r.consolidate_repeat_issues({'Plantation':['VOPs remain. Repeat issue.']})['Plantation'],['Volunteer oil palms are not being removed during upkeep rounds.'])
-    raw=r.repeat_issue_pages(result,'Test','2026',True,{},5);rendered=''.join(p.extract_text() for p in PdfReader(io.BytesIO(raw)).pages);self.assertNotIn('Not recorded',rendered)
- def test_historical_explanations_do_not_create_current_repeat_topics(self):
-    groups={'Fleet':['Faulty lamps were noted. This is a repeat issue, as the previous report raised dusty air filters.']}
-    result=r.consolidate_repeat_issues(groups)['Fleet'];self.assertEqual(len(result),1);self.assertIn('lamps',result[0]);self.assertNotIn('filter',result[0])
- def test_consolidated_format_across_companies_years_and_modes(self):
+ def test_reference_table_filters_groups_and_retains_all_source_numbers(self):
+    entries=[dict(department='Fleet',finding='1. Faulty lamps (Images 1, 2). More detail. This is a repeat issue.\n2. Generic repeat issue wording must not qualify.\n3. Faulty lamps. This is a related repeat issue.'),dict(department='Fleet',finding='2. Faulty lamps. THIS IS A REPEAT ISSUE.'),dict(department='Other',finding='1. Faulty lamps. This is a repeat issue.')]
+    groups=r.repeat_issue_groups(entries)
+    self.assertEqual(len(groups['Fleet']),1);self.assertEqual(groups['Fleet'][0]['title'],'Faulty lamps');self.assertEqual(groups['Fleet'][0]['refs'],[(1,1),(1,3),(2,2)]);self.assertEqual(groups['Fleet'][0]['count'],3)
+    self.assertEqual(len(groups['Other']),1);self.assertEqual(groups['Other'][0]['refs'],[(3,1)])
+    self.assertEqual(r.repeat_issue_groups([dict(finding='1. Normal.',recommendation='This is a repeat issue.')]),{})
+ def test_repeat_reference_format_in_draft_final_companies_and_years(self):
     for company in ['JB FARMS ORE Plantation','JB FARMS OBAN Plantation','Another Estate']:
      for year in ['2025','2026','2027','2028']:
       for draft in [True,False]:
-       chosen=row(1,'Plantation',year,status='Draft' if draft else 'Closed');chosen['entity']=company;chosen['finding']='1. Wire mesh not fixed properly. Repeat issue.\n2. Wire mesh left open. Repeat issue.\n3. Wire mesh too tight. Repeat issue.'
-       excluded=row(2,'Other',year,status='Open' if draft else 'Draft');excluded['entity']=company;excluded['finding']='1. EXCLUDED_MODE Repeat issue.'
-       pdf=PdfReader(io.BytesIO(r.build(dict(entries=[chosen,excluded],draftReport=draft,reportYear=year,auditEntity=company))))
+       e=row(1,'Fleet',year=year,status='Draft' if draft else 'Closed');e['entity']=company;e['finding']='1. Faulty lamps (Image 1). This is a repeat issue.\n2. Faulty lamps. This is a related repeat issue.';e['location']='SECRET_LOCATION'
+       other=row(2,year=year,status='Open' if draft else 'Draft');other['entity']=company;other['finding']='1. EXCLUDED_MODE. This is a repeat issue.'
+       pdf=PdfReader(io.BytesIO(r.build(dict(entries=[e,other],draftReport=draft,reportYear=year,auditEntity=company))))
        texts=[p.extract_text() for p in pdf.pages];chart=next(i for i,t in enumerate(texts) if 'Overall Audit Findings' in t);repeat=texts[chart+1]
-       self.assertIn('Repeat Issues by Department:',repeat);self.assertEqual(repeat.count('not properly secured'),1);self.assertEqual(repeat.count('too tightly'),1);self.assertNotIn('EXCLUDED_MODE',repeat)
-       self.assertIn(company,repeat);self.assertEqual(pdf.metadata['/AuditReportYear'],year)
-       self.assertIn('Repeat issues',texts[1]);self.assertTrue(any(('Draft finding 1' if draft else 'Finding 1') in t for t in texts[chart+2:]))
-       if not draft:self.assertNotIn('DRAFT',''.join(texts));self.assertIn('F I N A L',texts[0])
+       self.assertIn('Repeat Issues from the '+str(int(year)-1)+' Audit',repeat);self.assertIn('Reference',repeat);self.assertIn('No.',repeat);self.assertEqual(repeat.count('Faulty lamps'),1);self.assertIn('Issue 1, Findings 1, 2',repeat)
+       for forbidden in ['Image 1','SECRET_LOCATION','EXCLUDED_MODE']:self.assertNotIn(forbidden,repeat)
+       self.assertEqual(pdf.metadata['/AuditReportYear'],year);self.assertIn(company,repeat);self.assertIn('Repeat issues',texts[1]);self.assertIn('Draft issue 1' if draft else 'Issue 1',texts[chart+2])
+       if not draft:self.assertNotIn('DRAFT',''.join(texts))
+ def test_reference_rows_never_split_and_headers_repeat(self):
+    e=row(1);e['finding']='\n'.join(f'{i}. UNIQUE_TITLE_{i}. This is a repeat issue.' for i in range(1,100))
+    groups=r.repeat_issue_groups([e]);pdf=PdfReader(io.BytesIO(r.repeat_issue_pages(groups,'Test','2026',True,{},5)))
+    self.assertGreater(len(pdf.pages),1)
+    seen=set()
+    for page in pdf.pages:
+     t=' '.join(page.extract_text().split());self.assertIn('Reference',t)
+     for number in re.findall(r'UNIQUE_TITLE_(\d+)',t):
+      self.assertIn('Issue 1, Finding '+number,t);seen.add(int(number))
+    self.assertEqual(seen,set(range(1,100)))
+ def test_no_repeat_matches_still_has_summary_and_new_page(self):
+    pdf=render([row(1)]);pages=[p.extract_text() for p in pdf.pages];chart=next(i for i,t in enumerate(pages) if 'Overall Audit Findings' in t)
+    self.assertIn('No findings contain the required repeat-issue phrases.',pages[chart+1]);self.assertIn('repeat findings',pages[chart+1])
  def test_download_sorts_and_labels_audit_areas_across_companies_years_and_modes(self):
     for company in ['JB FARMS OBAN Plantation','JB FARMS ORE Plantation','Another Estate']:
      for year in ['2025','2026','2027','2028']:
@@ -167,7 +162,7 @@ class AnnualReportTests(unittest.TestCase):
        for i,area in enumerate(['Area 10','2019A','Area 2','2018','2019A','']):
         e=row(i,'HRA',year=year,status='Draft' if draft else 'Closed',area=area);e['entity']=company;e['finding']=f'1. AREA_MARKER_{i}';entries.append(e)
        pdf=PdfReader(io.BytesIO(r.build(dict(entries=entries,draftReport=draft,reportYear=year,auditEntity=company))))
-       pages=[p.extract_text() for p in pdf.pages];finding_pages=[t for t in pages if re.search(r'(?:Draft finding|Finding) \d+ \|',t)]
+       pages=[p.extract_text() for p in pdf.pages];finding_pages=[t for t in pages if re.search(r'(?:Draft issue|Issue) \d+ \|',t)]
        self.assertEqual(len(finding_pages),6)
        for page,i in zip(finding_pages,[3,1,4,2,0,5]):
         self.assertIn(f'AREA_MARKER_{i}',page);self.assertIn('Audit area: '+(entries[i]['area'] or 'Not specified'),page);self.assertIn(company,page)

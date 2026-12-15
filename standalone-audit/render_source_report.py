@@ -8,6 +8,8 @@ from io import BytesIO
 from pathlib import Path
 from pypdf import PdfReader,PdfWriter
 from reportlab import rl_config
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.lib import colors
 from reportlab.lib.styles import getSampleStyleSheet,ParagraphStyle
 from reportlab.platypus.tableofcontents import TableOfContents
@@ -226,126 +228,90 @@ def append_finding(story,e,styles):
             if reply.get('dueDate'):story.append(paragraph('Follow-up due: '+reply['dueDate'],styles['Body']))
             append_image_grid(story,list(enumerate(reply.get('images') or [],1)),styles,prefix='Response image')
 
-REPEAT_PATTERN=re.compile(r'\brepeat\s+issues?\b',re.I)
-
+MARK=re.compile(r'\bthis\s+is\s+a\s+(?:related\s+)?repeat\s+issue\b',re.I)
+IMAGE=re.compile(r'\(?\bimages?\s*#?\s*\d+(?:\s*(?:[,/&–—-]|and|to)\s*#?\s*\d+)*\)?',re.I)
+ITEM=re.compile(r'^\s*(\d{1,3})[.)]\s+',re.M)
 def repeat_issue_groups(entries):
-    groups=OrderedDict()
-    for entry in entries:
-        lines=str(entry.get('finding') or '').splitlines();blocks=[];current=[]
-        for line in lines:
-            if POINT_PATTERN.match(line):
-                if current:blocks.append('\n'.join(current))
-                current=[line]
-            else:current.append(line)
-        if current:blocks.append('\n'.join(current))
-        for block in blocks:
-            if not REPEAT_PATTERN.search(block):continue
-            # This text-only summary omits image references; original findings stay intact.
-            cleaned=re.sub(r'\(?\bimages?\s*#?\s*\d+(?:\s*(?:[,/&–—-]|and|to)\s*#?\s*\d+)*\)?','',block,flags=re.I)
-            cleaned=POINT_PATTERN.sub('',cleaned,count=1).strip()
-            cleaned=re.sub(r'[ \t]+([.,;:])',r'\1',cleaned)
-            if cleaned:groups.setdefault(entry.get('department') or 'Unassigned',[]).append(cleaned)
-    return groups
+ groups=OrderedDict()
+ for issue,e in enumerate(entries,1):
+  value=str(e.get('finding') or '');points=list(ITEM.finditer(value))
+  for i,point in enumerate(points):
+   block=value[point.end():points[i+1].start() if i+1<len(points) else len(value)].strip()
+   if not MARK.search(block):continue
+   title=IMAGE.sub('',block);title=re.split(r'\.(?=\s|$)',title,maxsplit=1)[0];title=re.sub(r'\s+',' ',title).strip(' .:-()')
+   if not title:continue
+   dept=e.get('department') or 'Unassigned';key=title.casefold();items=groups.setdefault(dept,OrderedDict())
+   record=items.setdefault(key,{'title':title,'refs':[],'count':0})
+   record['count']+=1
+   ref=(issue,int(point.group(1)))
+   if ref not in record['refs']:record['refs'].append(ref)
+ return OrderedDict((d,list(items.values())) for d,items in groups.items())
 
-# Consolidation uses only observation blocks explicitly marked as repeat issues.
-# Department-specific topics avoid merging unrelated risks just because words overlap.
-REPEAT_TOPICS={
- 'plantation':[
- ('mesh_tight',r'wire mesh.{0,100}(?:too tight|tightly|tightened)|(?:too tight|tightly).{0,40}wire mesh','Wire mesh is fitted too tightly and is not being loosened as the palms grow.'),
- ('mesh_secure',r'wire mesh.{0,110}(?:not fixed|not fitted|not.*maintain|poorly|loose|open|torn|fallen|missing|not anchored|not firmly|not secured)','Wire mesh is not properly secured or maintained, with loose, open, damaged or unanchored mesh observed.'),
- ('circle_weeding',r'(?:weeds|creepers|cover crop).{0,90}(?:palm circles|inside the wire mesh)|(?:palm circles|inside the wire mesh).{0,90}(?:weeds|creepers)','Circle weeding is not being carried out to the required standard, with weeds and creepers remaining in the palm circles or inside wire mesh.'),
- ('vop',r'volunteer oil palms?|\bvops?\b','Volunteer oil palms are not being removed during upkeep rounds.'),
- ('upkeep',r'weeds.{0,40}(?:overgrown|seeding)|(?:weeds|creepers|grasses).{0,70}(?:over the palms|covered|overgrown)|(?:palm|palms).{0,35}covered by creepers','Upkeep has not kept pace with growth, leaving overgrown weeds and creepers around palms and harvesting areas.'),
- ('elephant',r'elephant grass','Elephant grass is being slashed instead of uprooted, allowing it to regrow.'),
- ('woody',r'woody weeds?|(?:tree|trees).{0,50}(?:growing|left|not removed)','Woody weeds and trees are being left among the palms instead of being removed during upkeep rounds.'),
- ('beetle',r'(?:rhinoceros|beetle).{0,50}(?:attack|damage|activity)','Beetle damage persists on young palms.'),
- ('dead_palm',r'dead palm.{0,50}(?:left|not removed)|palm.{0,40}dead.{0,30}left','Dead palms are being left in the field rather than removed.'),
- ('efb',r'efb.{0,50}(?:not spread|uneven|heaps)','EFB is being deposited unevenly rather than spread in a single even layer around the palms.'),
- ('fertiliser_weeds',r'fertilis(?:er|ation).{0,65}(?:weedy|before.*weed)|(?:borate|fertiliser).{0,50}applied on weedy','Fertiliser rounds are proceeding before palm circles have been weeded.'),
- ('fertiliser_base',r'fertiliser.{0,50}(?:heap|base|against)|(?:heap|heaped).{0,35}(?:fertiliser|palm)','Fertiliser is being heaped against the palm base instead of spread evenly within the palm circle.'),
- ('harvest',r'(?:bunch|bunches).{0,60}(?:not harvested|left|ground|late|overripe|rott)|ripe bunches not harvested','Bunches are being left uncollected or harvested late, including bunches left on the ground.'),
- ('fronds',r'fronds.{0,55}(?:left|palm circles|not stacked)','Pruned fronds are being left in the palm circles rather than stacked in the interrow.'),
- ('rodent',r'rodent.{0,40}(?:damage|ffb)|bunch.{0,30}chewed','Rodent damage to FFB persists.')],
- 'hra':[
- ('id_match',r'id (?:card )?numbers?.{0,85}(?:not match|do not match|does not match|different workers|shared|gang)|(?:shared|same).{0,30}(?:id|staff) number','ID card numbers and gangs are not being reconciled with the control forms, with discrepancies in the records checked.'),
- ('id_condition',r'(?:id card|photo|issue date|id number).{0,65}(?:altered|overwritten|faded|loose|poor condition|missing|covering|damaged|blank|expired)','ID cards in circulation are damaged, altered or incomplete, including problems with photos, identification details or issue dates.'),
- ('absence',r'absenteeism','Absenteeism remains high at muster.'),
- ('storage',r'(?:no space|lack of (?:storage )?space|insufficient|kept outside|being kept outside|packed to the brim|space to walk)','Storage capacity remains inadequate, affecting access to stock or requiring stock to be kept outside.'),
- ('fertiliser_condition',r'(?:fertiliser|fertilizer|npk).{0,45}(?:spillage|spilled|hardened)|(?:spillage|hardened).{0,40}(?:fertiliser|fertilizer|npk)','Fertiliser spillage or hardened fertiliser has not been cleared from storage areas.'),
- ('returned_stock',r'returned.{0,75}(?:not recorded|not.*bin card)|returned stock','Returned stock is not being recorded in the Bin Card, leaving stock records incomplete.'),
- ('expired',r'(?:stock|chemical|bottles|24damide).{0,45}expired|expired.{0,40}(?:stock|chemical|bottles)','Expired stock remains in storage and has not been disposed of.')],
- 'accounts':[
- ('stock',r'(?:hts|bin card).{0,60}(?:differ|physical|balance)|physical.{0,50}(?:hts|bin card)','Stock balances in HTS and the Bin Card do not reconcile with physical counts.'),
- ('voucher_number',r'vouchers?.{0,80}(?:not numbered|running sequence|not.*sequence)','Bank payment vouchers are not being numbered in a running sequence.'),
- ('voucher_docs',r'(?:without a payment voucher|not been signed|not signed|supporting documents only|incomplete.*attachment)','Payment documentation remains incomplete, including missing payment vouchers or approval signatures.'),
- ('balances',r'vendor variance|suppliers loan|no details in the ledger','Balance sheet balances are not supported by a breakdown or adequate ledger documentation.')],
- 'fleet':[
- ('logbook',r'logbook.{0,70}(?:incomplete|not standard|differ|error|late|not.*check)|usage records','Vehicle logbooks are not consistently completed, standardised or checked.'),
- ('lamps',r'faulty lamps?|(?:lamps?|indicators?).{0,35}not working','Faulty vehicle lamps have not been repaired.'),
- ('filter',r'air filters?.{0,40}(?:dusty|dirty|not clean)|dusty.{0,30}air filters?','Air filters are not being cleaned regularly.')],
- 'heavy':[
- ('engine',r'(?:dusty|dirty).{0,30}engines?|engines?.{0,40}(?:dusty|dirty)','Engines are not being cleaned regularly, leaving dust and dirt on the machines checked.'),
- ('parts',r'(?:awaiting|pending).{0,40}(?:approval|parts)|approval.{0,35}parts','Approval or supply of replacement parts for worn components remains outstanding.'),
- ('servicing',r'(?:passed their next service|overdue servic|servic.{0,25}overdue|no last or next service)','Servicing is overdue or the preventive maintenance schedule is incomplete.'),
- ('logbooks',r'logbook.{0,80}(?:differ|wrong|not standard|incorrect)|daily hour.{0,30}(?:wrong|incorrect)','Logbook formats are not standardised and daily operating hours are not consistently recorded correctly.')],
- 'security':[
- ('housekeeping',r'dirty surroundings|rubbish|scrap wood','Housekeeping at security posts is poor, with rubbish and discarded materials left around the posts.'),
- ('handover',r'handover.{0,60}(?:poor|incomplete|no|missing|not)|poor shift handover|no log book|no handover book','Shift handover records are missing or incomplete.'),
- ('uniform',r'not in uniform|neither.*vest|not.*prescribed uniform','Guards on duty are not consistently wearing the prescribed uniform.'),
- ('register',r'(?:gate vehicle register|vehicle register).{0,50}(?:incomplete|not|poor)','The gate vehicle register is not properly maintained, with incomplete movement or load details.')],
- 'nursery': [('soil',r'soil.{0,30}not sieved|soil is not being sieved','Soil is not being sieved before bag filling, leaving unsuitable material in the polybags.')],
- 'hse':[('sickbay',r'(?:sick bay|clinical bed|medical equipment|bed and chair)','The sick bay is not adequately equipped, including the required clinical bed or chair.')],
- 'it':[('internet',r'internet|connectivity|connection.{0,30}(?:unstable|disconnect)','Internet connectivity remains unreliable in the locations checked.')],
- 'roads':[
- ('ruts',r'deep ruts','Deep ruts remain on road sections and junctions.'),
- ('drainage',r'no working side drains|no side drains|water collecting|water was.*collect','Road drainage is inadequate, allowing water to collect on the road.'),
- ('bridge',r'broken bridge|bridge.{0,40}(?:broken|repair|damaged)','Damaged bridge crossings remain under repair or require attention.')]
-}
+def repeat_table_styles():
+    normal,bold='Helvetica','Helvetica-Bold'
+    roots=[Path(os.environ.get('AUDIT_FONT_ROOT') or Path(os.environ.get('AUDIT_BRAND_ROOT','/nonexistent/branding')).parent/'fonts'),Path('/Applications/Microsoft Word.app/Contents/Resources/DFonts')]
+    for root in roots:
+        if (root/'Calibri.ttf').is_file() and (root/'Calibrib.ttf').is_file():
+            if 'AuditCalibri' not in pdfmetrics.getRegisteredFontNames():
+                pdfmetrics.registerFont(TTFont('AuditCalibri',str(root/'Calibri.ttf')));pdfmetrics.registerFont(TTFont('AuditCalibri-Bold',str(root/'Calibrib.ttf')))
+            normal,bold='AuditCalibri','AuditCalibri-Bold';break
+    body=ParagraphStyle('RepeatBody',fontName=normal,fontSize=11,leading=13.5,textColor=colors.black)
+    heading=ParagraphStyle('RepeatBold',parent=body,fontName=bold)
+    centre=ParagraphStyle('RepeatCentre',parent=heading,alignment=1)
+    return body,heading,centre
 
-def consolidate_repeat_issues(groups):
-    result=OrderedDict()
-    for department,issues in groups.items():
-        key=department.casefold();category=next((name for name in REPEAT_TOPICS if (re.search(r"\bit\b",key) if name=="it" else name in key)),None)
-        summaries=OrderedDict()
-        for issue in issues:
-            # Exclude prior-year explanations and management promises from current evidence.
-            current=re.split(r'\b(?:this|these)\s+(?:is|are)\s+(?:a\s+)?(?:related\s+)?repeat\s+issues?\b',issue,maxsplit=1,flags=re.I)[0]
-            flat=re.sub(r'\s+',' ',current).casefold();matched=False
-            for topic,pattern,summary in REPEAT_TOPICS.get(category,[]):
-                if re.search(pattern,flat):summaries.setdefault(topic,summary);matched=True
-            if not matched:
-                title=current.split('\n')[0].strip(' .:-') or issue.split('\n')[0].strip()
-                title=REPEAT_PATTERN.sub('',title).strip(' .:()-')
-                normal=re.sub(r'[^a-z0-9]+',' ',title.casefold()).strip()
-                # Unknown topics are retained; only exact normalised headings consolidate.
-                if title:summaries.setdefault('other:'+normal,title.rstrip('.')+'.')
-        if 'beetle' in summaries and 'dead_palm' in summaries:
-            summaries['beetle']+=' Dead palms are also being left in the field rather than removed.';summaries.pop('dead_palm')
-        order=[topic for topic,_,_ in REPEAT_TOPICS.get(category,[])]
-        if category=='plantation':order=['mesh_secure','mesh_tight','circle_weeding','vop','upkeep','elephant','woody','beetle','dead_palm','efb','fertiliser_weeds','fertiliser_base','harvest','fronds','rodent']
-        if summaries:result[department]=[summaries[k] for k in sorted(summaries,key=lambda k:order.index(k) if k in order else len(order))]
-    department_order=['plantation','nursery','hra','security','hse','accounts','fleet','heavy','it']
-    def department_rank(name):
-        return next((i for i,key in enumerate(department_order) if (re.search(r"\bit\b",name.casefold()) if key=="it" else key in name.casefold())),len(department_order))
-    return OrderedDict(sorted(result.items(),key=lambda item:department_rank(item[0])))
+def repeat_para(value,style):return Paragraph(html.escape(str(value)).replace('\n','<br/>'),style)
 
+def refs_text(refs):
+ by_issue=OrderedDict()
+ for issue,point in refs:by_issue.setdefault(issue,[]).append(point)
+ if len({p for _,p in refs})==1 and len(by_issue)>1:return 'Issues '+', '.join(map(str,by_issue))+'; Finding '+str(refs[0][1])
+ return '\n'.join('Issue '+str(issue)+', Finding'+('s ' if len(points)>1 else ' ')+', '.join(map(str,points)) for issue,points in by_issue.items())
 def repeat_issue_pages(groups,company,year,draft,settings,first_page):
-    out=BytesIO();styles=getSampleStyleSheet()
-    body=ParagraphStyle(name='RepeatBody',fontName='Helvetica',fontSize=10,leading=13,spaceAfter=7,textColor=colors.black)
-    label=ParagraphStyle(name='RepeatLabel',parent=body,spaceAfter=0)
-    heading=ParagraphStyle(name='RepeatHeading',fontName='Helvetica-Bold',fontSize=12,leading=16,spaceAfter=10,textColor=colors.black)
-    story=[paragraph('Repeat Issues by Department:',heading)]
-    if not groups:story.append(paragraph('No observation items marked “repeat issue” were found in this report.',body))
-    else:
-        rows=[[paragraph('Department',label),paragraph('Issues',label)]]
-        lines=[]
-        for department,issues in groups.items():
-            lines.append(('LINEABOVE',(0,len(rows)),(-1,len(rows)),.5,colors.black))
-            for i,issue in enumerate(issues,1):rows.append([paragraph(department,label) if i==1 else '',paragraph(f'{i}. '+issue,body)])
-        story.append(Table(rows,colWidths=[100,A4[0]-210],repeatRows=1,splitInRow=1,style=[('VALIGN',(0,0),(-1,-1),'TOP'),('BOX',(0,0),(-1,-1),.5,colors.black),('LINEBEFORE',(1,0),(1,-1),.5,colors.black),('LINEBELOW',(0,0),(-1,0),.5,colors.black),*lines,('LEFTPADDING',(0,0),(-1,-1),5),('RIGHTPADDING',(0,0),(-1,-1),5),('TOPPADDING',(0,0),(-1,-1),3),('BOTTOMPADDING',(0,0),(-1,-1),3)]))
-    def footer(c,doc):furniture(c,A4[0],A4[1],company,year,draft,settings,first_page+doc.page-1)
-    SimpleDocTemplate(out,pagesize=A4,leftMargin=55,rightMargin=55,topMargin=65,bottomMargin=58).build(story,onFirstPage=footer,onLaterPages=footer)
-    return out.getvalue()
+ BODY,BOLD,CENTRE=repeat_table_styles()
+ normal=BODY.fontName;bold=BOLD.fontName
+ STATS={"repeat_findings":sum(item["count"] for items in groups.values() for item in items),"grouped_issues":sum(map(len,groups.values())),"departments":len(groups)}
+ para=lambda value,style=BODY:repeat_para(value,style)
+ width,height=A4;cw=[76,30,246,width-110-352];header=[para(v,BOLD) for v in ['Department','No.','Issue','Reference']]
+ rows=[]
+ for department,items in groups.items():
+  for n,item in enumerate(items,1):rows.append((department,[para(department,CENTRE),para(n),para(item['title']),para(refs_text(item['refs']))]))
+ out=BytesIO();c=canvas.Canvas(out,pagesize=A4);index=0;page=0
+ while True:
+  furniture(c,width,height,company,year,draft,settings,first_page+page)
+  y=height-72
+  if page==0:
+   c.setFont(bold,14);c.setFillColor(colors.black);c.drawString(55,y,'Repeat Issues from the '+str(int(year)-1)+' Audit');y-=16
+   boxes=[]
+   for key,label in [('repeat_findings','repeat findings'),('grouped_issues','repeat issues after grouping'),('departments','departments affected')]:
+    boxes.append([Paragraph('<font size="19" color="'+('#a52222' if key=='grouped_issues' else '#000000')+'">'+str(STATS[key])+'</font><br/><font name="'+normal+'" size="10">'+label+'</font>',CENTRE)])
+   t=Table([[cell for cell in boxes]],colWidths=[(width-110)/3]*3,style=[('GRID',(0,0),(-1,-1),.5,colors.HexColor('#777777')),('VALIGN',(0,0),(-1,-1),'MIDDLE'),('TOPPADDING',(0,0),(-1,-1),10),('BOTTOMPADDING',(0,0),(-1,-1),10)])
+   _,h=t.wrap(width-110,1000);t.drawOn(c,55,y-h);y-=h+12
+   intro=para('The following findings were marked as repeat issues during the '+year+' audit. The reference column shows where each issue is reported in this report.')
+   _,h=intro.wrap(width-110,1000);intro.drawOn(c,55,y-h);y-=h+10
+  available=y-88;batch=[];heights=[];used=25
+  while index+len(batch)<len(rows):
+   department,cells=rows[index+len(batch)];rh=max(cell.wrap(w-10,10000)[1] for cell,w in zip(cells,cw))+10
+   if used+rh>available:
+    if not batch and page>0:raise ValueError('One reference row exceeds a page; cannot split it safely.')
+    break
+   batch.append((department,cells));heights.append(rh);used+=rh
+  if batch:
+   data=[header]+[cells for _,cells in batch];styles=[('GRID',(0,0),(-1,-1),.5,colors.HexColor('#777777')),('BACKGROUND',(0,0),(-1,0),colors.HexColor('#dce6ef')),('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),5),('RIGHTPADDING',(0,0),(-1,-1),5),('TOPPADDING',(0,0),(-1,-1),5),('BOTTOMPADDING',(0,0),(-1,-1),5)]
+   start=0
+   while start<len(batch):
+    end=start
+    while end+1<len(batch) and batch[end+1][0]==batch[start][0]:end+=1
+    if end>start:styles.append(('SPAN',(0,start+1),(0,end+1)))
+    styles.append(('VALIGN',(0,start+1),(0,end+1),'MIDDLE'));start=end+1
+   table=Table(data,colWidths=cw,rowHeights=[25]+heights,style=styles);_,h=table.wrap(width-110,10000);table.drawOn(c,55,y-h)
+   index+=len(batch)
+  elif not rows:
+   p=para('No findings contain the required repeat-issue phrases.');_,h=p.wrap(width-110,500);p.drawOn(c,55,y-h)
+  c.setFont(normal,8);c.setFillColor(colors.HexColor('#444444'));c.drawString(55,64,'Issue = report issue heading; Finding = numbered point in Observations / Findings.')
+  c.showPage();page+=1
+  if index>=len(rows):break
+ c.save();STATS['repeat_pages']=page;return out.getvalue()
 
 def page_range(start,end):return str(start) if start==end else f'{start} - {end}'
 
@@ -463,7 +429,7 @@ def build(payload):
             display_area=re.sub(r'^'+re.escape(department)+r'\s*[-–:]\s*','',area,flags=re.I)
             title=department+(' - '+display_area if display_area and display_area.casefold()!=department.casefold() else '')
             story.append(paragraph(title,styles['Title']));previous=group
-        heading=paragraph(('Draft finding ' if draft else 'Finding ')+str(index)+' | Priority: '+str(e.get('priority') or 'Unrated'),styles['Heading2']);heading.section_info=dict(id=str(e.get('id') or index),department=department,area=str(e.get('area') or '').strip(),title=section_title(e),index=index);story.append(heading)
+        heading=paragraph(('Draft issue ' if draft else 'Issue ')+str(index)+' | Priority: '+str(e.get('priority') or 'Unrated'),styles['Heading2']);heading.section_info=dict(id=str(e.get('id') or index),department=department,area=str(e.get('area') or '').strip(),title=section_title(e),index=index);story.append(heading)
         story.extend([paragraph('Company: '+company,styles['Body']),paragraph('Audit area: '+(area or 'Not specified'),styles['Body'])]);append_finding(story,e,styles)
     class AnnualDocument(SimpleDocTemplate):
         def afterFlowable(self,flowable):
@@ -474,7 +440,7 @@ def build(payload):
         else:furniture(c,A4[0],A4[1],company,year,draft,settings)
     doc.build(story,onFirstPage=footer,onLaterPages=footer);body_reader=PdfReader(BytesIO(body.getvalue()));sections=doc.sections;cover_count=sections[0]['start']-1
     for i,section in enumerate(sections):section['end']=sections[i+1]['start']-1 if i+1<len(sections) else len(body_reader.pages)
-    chart_count=1;toc_count=1;repeat_groups=consolidate_repeat_issues(repeat_issue_groups(entries))
+    chart_count=1;toc_count=1;repeat_groups=repeat_issue_groups(entries)
     repeat_count=len(PdfReader(BytesIO(repeat_issue_pages(repeat_groups,company,year,draft,settings,1))).pages)
     for _ in range(8):
         shift=toc_count+chart_count+repeat_count;toc,links=detailed_contents(sections,cover_count,shift,chart_count,company,year,draft,settings,repeat_count);new_count=len(PdfReader(BytesIO(toc)).pages)
