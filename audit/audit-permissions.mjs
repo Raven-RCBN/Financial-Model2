@@ -52,9 +52,16 @@ export function assertFinalizedAuditWrite(identity, patch, existing, options = {
     reject('This audit item is finalized. Only the assigned respondent can record corrective actions; ask an administrator to change the finding or recommendation.');
   }
 }
+export function validateFindingMetadata(patch) {
+  if ('findingTitle' in patch && (typeof patch.findingTitle!=='string' || patch.findingTitle.length>500)) reject('Finding title must be text of up to 500 characters.',400);
+  if ('findingType' in patch && !['Issue','Good point'].includes(patch.findingType)) reject('Choose Issues or Good point for the finding type.',400);
+  if ('repeatIssue' in patch && typeof patch.repeatIssue!=='boolean') reject('Choose Yes or No for repeat issue.',400);
+  if ('previousYearFinding' in patch && (typeof patch.previousYearFinding!=='string' || patch.previousYearFinding.length>20000)) reject('Previous audit notes must be text of up to 20,000 characters.',400);
+}
 export function applyAuditWrite(identity, patch, existing, options = {}) {
   if (!identity.userId) reject("Sign in to update audits.");
   assertFinalizedAuditWrite(identity, patch, existing, options);
+  if (!patch.operation || patch.operation==='save-draft') validateFindingMetadata(patch);
   const now = (options.now || new Date()).toISOString();
   if (options.drafts && patch.operation === 'reopen-draft') {
     if (!identity.admin) reject('Only administrators can reopen finalized audit items.');
@@ -71,7 +78,7 @@ export function applyAuditWrite(identity, patch, existing, options = {}) {
     if (existing && patch.baseUpdatedAt !== existing.updatedAt) reject('This draft changed. Reopen it before saving.',409);
     const status = patch.status || 'Draft';
     if (!['Draft','Open'].includes(status)) reject('Select Open to finalize a draft.',400);
-    const fields = ['finding','findingStyles','impact','impactStyles','department','area','priority','location','reference','auditYear','owner','ownerEmail','owner2','owner2Email','dueDate','entity','photoDataUrl','photoUrl','photoName','geo','observationImages'];
+    const fields = ['findingTitle','findingType','repeatIssue','previousYearFinding','finding','findingStyles','impact','impactStyles','department','area','priority','location','reference','auditYear','owner','ownerEmail','owner2','owner2Email','dueDate','entity','photoDataUrl','photoUrl','photoName','geo','observationImages'];
     const next = {...existing,...Object.fromEntries(fields.filter(k=>k in patch).map(k=>[k,patch[k]])),id:existing?.id || patch.id,status,createdBy:existing?.createdBy || identity.userId,capturedAt:existing?.capturedAt || now,updatedAt:now};
     for(const field of ['finding','impact'])if(field in patch && patch[field]!==existing?.[field] && !(field+'Styles' in patch))next[field+'Styles']=[];
     const actions = patch.actions || existing?.actions || [];

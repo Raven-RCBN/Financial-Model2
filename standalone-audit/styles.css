@@ -4807,3 +4807,7 @@ h1, h2, h3, h4, h5, h6 { line-height: 1.3; }
 .audit-report-panel > header > .input-actions { align-items: flex-end; }
 .audit-report-panel > header > .input-actions > .field { margin-bottom: 0; }
 .audit-report-panel > header > .input-actions > #downloadAuditReport { align-self: flex-end; margin-bottom: 0; }
+
+.audit-finding-classification { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+#auditPreviousYearField[hidden] { display: none; }
+@media (max-width: 480px) { .audit-finding-classification { grid-template-columns: 1fr; } }

@@ -768,6 +768,10 @@ function captureAuditDraftFields() {
     owner2Email: valueFrom("#auditOwner2Email", state.auditDraftFields.owner2Email || ""),
     dueDate: state.auditDraftFields.dueDate || "",
     reference: valueFrom("#auditReference", state.auditDraftFields.reference || ""),
+    findingTitle: valueFrom("#auditFindingTitle", state.auditDraftFields.findingTitle || ""),
+    findingType: valueFrom("#auditFindingType", state.auditDraftFields.findingType || "Issue"),
+    repeatIssue: valueFrom("#auditRepeatIssue", state.auditDraftFields.repeatIssue ? "Yes" : "No") === "Yes",
+    previousYearFinding: valueFrom("#auditPreviousYearFinding", state.auditDraftFields.previousYearFinding || ""),
     finding: valueFrom("#auditFinding", state.auditDraftFields.finding || ""),
     findingStyles: editorStyles(qs("#auditFinding")),
     impactStyles: editorStyles(qs("#auditImpact")),
@@ -864,6 +868,12 @@ function renderAuditEntry(entries) {
           </label>
           </div>
           <p id="auditOwnerEmailHint" class="audit-owner-hint">Select an email from the company user list. Both selected owners receive alerts for every recommendation.</p>
+          <label class="field wide"><span>Finding title</span><input id="auditFindingTitle" maxlength="500" value="${escapeHtml(draft.findingTitle || '')}" placeholder="Short title, example: Loose fruits not collected" /></label>
+          <div class="wide audit-finding-classification">
+            <label class="field"><span>Finding type</span><select id="auditFindingType"><option value="Issue" ${draft.findingType!=='Good point'?'selected':''}>Issues</option><option value="Good point" ${draft.findingType==='Good point'?'selected':''}>Good point</option></select></label>
+            <label class="field"><span>Repeat issue</span><select id="auditRepeatIssue" aria-controls="auditPreviousYearField"><option value="No" ${!draft.repeatIssue?'selected':''}>No</option><option value="Yes" ${draft.repeatIssue?'selected':''}>Yes</option></select></label>
+          </div>
+          <label class="field wide" id="auditPreviousYearField" ${draft.repeatIssue?'':'hidden'}><span>What was raised last year</span><textarea id="auditPreviousYearFinding" rows="3" maxlength="20000" placeholder="Describe what was raised in the previous audit and any management commitment.">${escapeHtml(draft.previousYearFinding || '')}</textarea></label>
           <label class="field wide audit-observation-field">
             <span>Observations / Findings</span>
             <div class="audit-observation-composer">
@@ -1657,6 +1667,9 @@ function bindAuditEvents() {
     renderAudit();
   });
 
+  bindEvent("#auditRepeatIssue","change",event=>{
+    const field=qs('#auditPreviousYearField');if(field)field.hidden=event.target.value!=="Yes";
+  });
   bindClick("#saveAuditEntry", async () => {
     if(auditObservationImageJobs){const status=qs('#auditSaveStatus');if(status)status.textContent='Please wait for all observation images to finish preparing before saving.';return;}
     const finding = qs("#auditFinding")?.value.trim();
@@ -1691,6 +1704,10 @@ function bindAuditEvents() {
       owner2Email: qs("#auditOwner2Email")?.value.trim() || "",
       dueDate: state.auditDraftFields.dueDate || "",
       reference: qs("#auditReference")?.value.trim() || "",
+      findingTitle: qs("#auditFindingTitle")?.value.trim() || "",
+      findingType: qs("#auditFindingType")?.value || "Issue",
+      repeatIssue: qs("#auditRepeatIssue")?.value === "Yes",
+      previousYearFinding: qs("#auditPreviousYearFinding")?.value.trim() || "",
       finding,
       findingStyles: editorStyles(qs("#auditFinding")),
       impactStyles: editorStyles(qs("#auditImpact")),

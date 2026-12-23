@@ -463,6 +463,10 @@ export function normalizeAuditEntry(entry = {}, projectId = "") {
     owner2Email: String(entry.owner2Email || "").trim().toLowerCase(),
     dueDate: String(entry.dueDate || ""),
     reference: String(entry.reference || ""),
+    ...(Object.hasOwn(entry,'findingTitle') ? {findingTitle:String(entry.findingTitle || '').trim()} : {}),
+    ...(Object.hasOwn(entry,'findingType') ? {findingType:entry.findingType==='Good point'?'Good point':'Issue'} : {}),
+    ...(Object.hasOwn(entry,'repeatIssue') ? {repeatIssue:entry.repeatIssue===true} : {}),
+    ...(Object.hasOwn(entry,'previousYearFinding') ? {previousYearFinding:String(entry.previousYearFinding || '').trim()} : {}),
     finding: String(entry.finding || ""),
     findingStyles: normalizeTextStyles(entry.finding,entry.findingStyles),
     actions: Array.isArray(entry.actions) ? entry.actions.filter(action => action && typeof action === "object").map(action => ({
