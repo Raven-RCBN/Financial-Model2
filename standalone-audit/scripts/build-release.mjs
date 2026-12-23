@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const out=path.resolve(process.argv[2]||path.join(repo,'outputs/audit-release'));
 await fs.mkdir(out,{recursive:false});
-for(const name of ['action-reopen.mjs','response-drafts.mjs','issue-access.mjs','password-flow.mjs','deadline-status.mjs','company-config.mjs','timezone.mjs','notifications.mjs','send_mail.py','server.mjs','login-page.mjs','report-data.mjs','query-store.mjs','query_index.py','render_source_report.py','app.js','styles.css','index.html'])await fs.copyFile(path.join(repo,'standalone-audit',name),path.join(out,name));
+for(const name of ['action-reopen.mjs','response-drafts.mjs','issue-access.mjs','password-flow.mjs','deadline-status.mjs','company-config.mjs','timezone.mjs','notifications.mjs','send_mail.py','server.mjs','login-page.mjs','report-data.mjs','query-store.mjs','query_index.py','render_source_report.py','report_layout.py','app.js','styles.css','index.html'])await fs.copyFile(path.join(repo,'standalone-audit',name),path.join(out,name));
 let server=await fs.readFile(path.join(out,'server.mjs'),'utf8');server=server.replaceAll("'../audit/","'./audit/");await fs.writeFile(path.join(out,'server.mjs'),server);
 const reopens=path.join(out,'action-reopen.mjs');await fs.writeFile(reopens,(await fs.readFile(reopens,'utf8')).replaceAll("'../audit/","'./audit/"));
 const drafts=path.join(out,'response-drafts.mjs');await fs.writeFile(drafts,(await fs.readFile(drafts,'utf8')).replaceAll("'../audit/","'./audit/"));

@@ -411,59 +411,14 @@ def audit_area_sort_key(entry):
     return (natural(str(entry.get('department') or 'Unassigned')),not bool(area),natural(area),entry.get('capturedAt') or '',entry.get('id') or '')
 
 def build(payload):
-    draft=payload.get('draftReport') is True
-    entries=[e for e in payload.get('entries',[]) if (e.get('status')=='Draft')==draft]
-    if not entries:raise ValueError('No findings in the selected report mode.')
-    year=annual_year(payload,entries);settings=payload.get('reportSettings') or {};company=str(payload.get('auditEntity') or settings.get('auditClientName') or 'Audit')
-    if any(e.get('entity') and e['entity']!=company for e in entries):raise ValueError('Export one company at a time.')
-    source_integrity(payload,entries)
-    entries=sorted(entries,key=audit_area_sort_key)
-    summary=report_summary(entries)
-    styles=getSampleStyleSheet();styles.add(ParagraphStyle(name='Body',fontName='Helvetica',fontSize=10,leading=14,spaceAfter=9,textColor=INK));styles.add(ParagraphStyle(name='Caption',fontName='Helvetica',fontSize=9,leading=12,spaceAfter=8,textColor=INK,alignment=1));styles.add(ParagraphStyle(name='Small',fontName='Helvetica',fontSize=8,leading=10,spaceAfter=5,textColor=INK))
-    story=[Spacer(1,1)]
-    previous=None
-    for index,e in enumerate(entries,1):
-        story.append(PageBreak());department=e.get('department') or 'Unassigned'
-        area=str(e.get('area') or '').strip();group=(department,area)
-        if group!=previous:
-            display_area=re.sub(r'^'+re.escape(department)+r'\s*[-–:]\s*','',area,flags=re.I)
-            title=department+(' - '+display_area if display_area and display_area.casefold()!=department.casefold() else '')
-            story.append(paragraph(title,styles['Title']));previous=group
-        heading=paragraph(('Draft issue ' if draft else 'Issue ')+str(index)+' | Priority: '+str(e.get('priority') or 'Unrated'),styles['Heading2']);heading.section_info=dict(id=str(e.get('id') or index),department=department,area=str(e.get('area') or '').strip(),title=section_title(e),index=index);story.append(heading)
-        story.extend([paragraph('Company: '+company,styles['Body']),paragraph('Audit area: '+(area or 'Not specified'),styles['Body'])]);append_finding(story,e,styles)
-    class AnnualDocument(SimpleDocTemplate):
-        def afterFlowable(self,flowable):
-            if hasattr(flowable,'section_info'):self.sections.append({**flowable.section_info,'start':self.page})
-    body=BytesIO();doc=AnnualDocument(body,pagesize=A4,leftMargin=55,rightMargin=55,topMargin=55,bottomMargin=55);doc.sections=[]
-    def footer(c,document):
-        if document.page==1:report_cover(c,company,year,draft,settings)
-        else:furniture(c,A4[0],A4[1],company,year,draft,settings)
-    doc.build(story,onFirstPage=footer,onLaterPages=footer);body_reader=PdfReader(BytesIO(body.getvalue()));sections=doc.sections;cover_count=sections[0]['start']-1
-    for i,section in enumerate(sections):section['end']=sections[i+1]['start']-1 if i+1<len(sections) else len(body_reader.pages)
-    chart_count=1;toc_count=1;repeat_groups=repeat_issue_groups(entries)
-    repeat_count=len(PdfReader(BytesIO(repeat_issue_pages(repeat_groups,company,year,draft,settings,1))).pages)
-    for _ in range(8):
-        shift=toc_count+chart_count+repeat_count;toc,links=detailed_contents(sections,cover_count,shift,chart_count,company,year,draft,settings,repeat_count);new_count=len(PdfReader(BytesIO(toc)).pages)
-        if new_count==toc_count:break
-        toc_count=new_count
-    else:raise ValueError('Contents pagination did not converge')
-    charts,diagnostics=risk_chart_pages(summary,company,year,draft,settings,cover_count+toc_count+1)
-    repeats=repeat_issue_pages(repeat_groups,company,year,draft,settings,cover_count+toc_count+chart_count+1)
-    writer=PdfWriter()
-    def add_body(page):
-        writer.add_page(page);number=BytesIO();c=canvas.Canvas(number,pagesize=A4);c.setFillColor(colors.HexColor('#b7433d') if draft else INK);c.setFont('Helvetica-Bold',9);c.drawRightString(A4[0]-55,25,str(len(writer.pages)));c.save();writer.pages[-1].merge_page(PdfReader(BytesIO(number.getvalue())).pages[0])
-    for page in body_reader.pages[:cover_count]:writer.add_page(page)
-    writer.append(PdfReader(BytesIO(toc)),import_outline=False);writer.append(PdfReader(BytesIO(charts)),import_outline=False);writer.append(PdfReader(BytesIO(repeats)),import_outline=False)
-    for page in body_reader.pages[cover_count:]:add_body(page)
-    for link in links:writer.add_annotation(link['page']-1,Link(rect=link['rect'],target_page_index=link['target']-1,fit=Fit.fit()))
-    parents={}
-    for section in sections:
-        department=section['department'];target=section['start']+shift-1
-        if department not in parents:parents[department]=writer.add_outline_item(department,target)
-        writer.add_outline_item(section['title'],target,parent=parents[department])
-    writer.add_outline_item('Department risk summary',cover_count+toc_count)
-    writer.add_outline_item('Repeat issues',cover_count+toc_count+chart_count)
-    writer.add_metadata({'/Title':f"{company} - {year} {'Draft' if draft else 'Finalised'} Audit Report",'/Subject':'Numbered observation points; detailed contents; department risk summary','/AuditReportYear':year,'/AuditReportMode':'draft' if draft else 'final','/AuditNumberedPoints':str(summary['points']),'/AuditSections':str(len(sections)),'/AuditChartPages':str(chart_count)})
-    result=BytesIO();writer.write(result);return result.getvalue()
+    # Resolve beside this renderer so CLI and import-based tests use the same module.
+    import importlib.util
+    spec=importlib.util.spec_from_file_location('audit_report_layout',Path(__file__).with_name('report_layout.py'))
+    layout=importlib.util.module_from_spec(spec);spec.loader.exec_module(layout)
+    class Helpers:pass
+    helpers=Helpers()
+    for name in ['IMAGE','get_logo','evidence_image','audit_area_sort_key','annual_year','source_integrity','report_cover','report_summary','risk_chart_pages']:
+        setattr(helpers,name,globals()[name])
+    return layout.build(payload,helpers)
 
 if __name__=='__main__':sys.stdout.buffer.write(build(json.loads(sys.stdin.read())))

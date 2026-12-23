@@ -74,7 +74,7 @@ async function renderPdf(script,payload){
  activePdfs++;
  try{return await new Promise((resolve,reject)=>{
  const child=spawn(pythonPath,[script],{env:{...process.env,AUDIT_UPLOAD_ROOT:auditUploadDir,AUDIT_BRAND_ROOT:path.join(dataDir,'branding')},stdio:['pipe','pipe','pipe']}),parts=[];let bytes=0;
- const timer=setTimeout(()=>child.kill(),360000);child.stdout.on('data',part=>{bytes+=part.length;if(bytes>160*1024*1024)child.kill();else parts.push(part);});child.stderr.resume();child.stdin.on('error',()=>{});child.on('error',reject);child.on('close',status=>{clearTimeout(timer);const result={status,stdout:Buffer.concat(parts)};if(status===0)lastPdf={key:cacheKey,at:Date.now(),result};resolve(result);});child.stdin.end(JSON.stringify(payload));
+ const timer=setTimeout(()=>child.kill(),360000);child.stdout.on('data',part=>{bytes+=part.length;if(bytes>256*1024*1024)child.kill();else parts.push(part);});child.stderr.resume();child.stdin.on('error',()=>{});child.on('error',reject);child.on('close',status=>{clearTimeout(timer);const result={status,stdout:Buffer.concat(parts)};if(status===0)lastPdf={key:cacheKey,at:Date.now(),result};resolve(result);});child.stdin.end(JSON.stringify(payload));
  });}finally{activePdfs--;}
 }
 async function handle(req,res){
