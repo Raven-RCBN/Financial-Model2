@@ -187,11 +187,14 @@ def table_pages(rows,company,year,section,first_page,colwidths,title,intro='',su
   if page==0:
    y-=draw_para(c,title,LEFT,y,WIDTH,'title')+7
    if summary_stats:
+    c.setFillColor(GOLD);c.rect(LEFT,y+1,30,2,fill=1,stroke=0)
+    y-=draw_para(c,intro,LEFT,y-10,WIDTH,'small')+24;intro=''
     boxw=WIDTH/len(summary_stats)
     for i,(number,label) in enumerate(summary_stats):
      c.setFont('Mock-Bold',24);c.setFillColor(GREEN);c.drawString(LEFT+i*boxw,y-25,str(number));c.setFont('Mock',10);c.setFillColor(MUTED);c.drawString(LEFT+i*boxw,y-43,label)
     y-=62
    if intro:y-=draw_para(c,intro,LEFT,y,WIDTH,'small')+10
+  if section=='Summary':y-=draw_para(c,'Results by department',LEFT,y,WIDTH,'label')+8
   batch=[];heights=[];used=23;available=y-75
   while remaining:
    row=remaining[0];h=max(p(cell,'tablebold' if j==2 and section=='Repeat issues' else 'table').wrap(w-8,10000)[1] for j,(cell,w) in enumerate(zip(row,colwidths)))+8
@@ -202,7 +205,13 @@ def table_pages(rows,company,year,section,first_page,colwidths,title,intro='',su
   if batch:
    data=[[Paragraph(esc(v),ParagraphStyle('WhiteHeader',parent=S['tablebold'],textColor=colors.white)) for v in rows[0]]]+[[p(v,'tablebold' if i==2 and section=='Repeat issues' else 'table') for i,v in enumerate(row)] for row in batch]
    t=Table(data,colWidths=colwidths,rowHeights=[23]+heights,style=[('BACKGROUND',(0,0),(-1,0),GREEN),('TEXTCOLOR',(0,0),(-1,0),colors.white),('GRID',(0,0),(-1,-1),.35,LINE),('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),4),('RIGHTPADDING',(0,0),(-1,-1),4),('TOPPADDING',(0,0),(-1,-1),4),('BOTTOMPADDING',(0,0),(-1,-1),4)])
-   # Explicit paragraph colour for the dark header.
+   if section=='Summary':
+    for ri,row in enumerate(data):
+     for ci,cell in enumerate(row):
+      style=ParagraphStyle('SummaryCell',parent=S['tablebold' if ri==0 or ci==0 or batch[ri-1][0]=='Total' else 'table'],alignment=0 if ci==0 else 1,textColor=colors.white if ri==0 else colors.black)
+      row[ci]=Paragraph(esc(rows[0][ci] if ri==0 else batch[ri-1][ci]),style)
+    t=Table(data,colWidths=colwidths,rowHeights=[23]+heights,style=[('BACKGROUND',(0,0),(-1,0),GREEN),('BACKGROUND',(1,0),(1,0),colors.HexColor('#c42125')),('BACKGROUND',(2,0),(2,0),colors.HexColor('#e9ba18')),('BACKGROUND',(3,0),(3,0),colors.HexColor('#b8dfe9')),('BACKGROUND',(4,0),(4,0),colors.HexColor('#2d802e')),('LINEBELOW',(0,0),(-1,-1),.35,LINE),('VALIGN',(0,0),(-1,-1),'TOP'),('TOPPADDING',(0,0),(-1,-1),4),('BOTTOMPADDING',(0,0),(-1,-1),4)])
+
    _,h=t.wrap(WIDTH,10000);t.drawOn(c,LEFT,y-h)
   c.showPage();page+=1
   if not remaining:break
@@ -268,8 +277,7 @@ def build(payload,legacy):
    cnt=Counter('Good point' if x['good'] else x['priority'] for x in recs);high=cnt['High']+cnt['Critical'];rep=sum(g['dept']==dept for g in rg);gp=str(cnt['Good point']) if not any(x['unclassified'] for x in recs) else '—';start=min(doc.starts[x['id']] for x in recs)+shift
    rows.append([dept,high,cnt['Medium'],cnt['Low'],gp,rep,start]);totals.update({'High':high,'Medium':cnt['Medium'],'Low':cnt['Low'],'Good point':cnt['Good point'],'Repeat':rep})
   rows.append(['Total',totals['High'],totals['Medium'],totals['Low'],'—' if missing_type else totals['Good point'],totals['Repeat'],''])
-  intro=str(len(departments))+' departments audited. Counts are saved findings, not their numbered sub-points.'
-  if missing_type:intro+=' Finding type has not yet been selected for '+str(missing_type)+' records; good points are not yet separated.'
+  intro=str(len(departments))+' departments audited at '+company
   summary=table_pages(rows,company,YEAR,'Summary',summary_start,[142,45,50,35,66,48,WIDTH-386], 'Summary of results',intro,[(len(records),'findings recorded'),(totals['High'],'rated High / Critical'),(len(rg),'repeat issues listed'),(recommendations,'recommendations')])
   rc=len(PdfReader(BytesIO(summary)).pages)
   repeat_rows=[['No.','Department','Repeat issue','Audit areas','Pages']]+[[i,g['dept'],g['title'],', '.join(g['areas']),text_range(g['pages'])] for i,g in enumerate(rg,1)]
@@ -281,7 +289,7 @@ def build(payload,legacy):
   toc_count,repeat_count,summary_count=tc,pc,rc
  else:raise ValueError('Front-matter pagination did not converge')
  cover=BytesIO();c=canvas.Canvas(cover,pagesize=A4);old.report_cover(c,company,YEAR,DRAFT,settings);c.save()
- chart_entries=[x['entry'] for x in records if not x['good']];risk,_=old.risk_chart_pages(old.report_summary(chart_entries),company,YEAR,DRAFT,settings,risk_start)
+ chart_entries=[dict(x['entry'],finding='1. Saved finding') for x in records if not x['good']];risk,_=old.risk_chart_pages(dict(old.report_summary(chart_entries),saved_findings=True),company,YEAR,DRAFT,settings,risk_start)
  w=PdfWriter();w.append(PdfReader(BytesIO(cover.getvalue())),import_outline=False);w.append(PdfReader(BytesIO(toc)),import_outline=False);w.append(PdfReader(BytesIO(summary)),import_outline=False);w.append(PdfReader(BytesIO(risk)),import_outline=False);w.append(PdfReader(BytesIO(repeat)),import_outline=False)
  assert len(w.pages)==shift
  for page in PdfReader(BytesIO(body)).pages:

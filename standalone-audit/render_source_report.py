@@ -348,6 +348,7 @@ def detailed_contents(sections,cover_count,shift,chart_count,company,year,draft,
 
 def risk_chart_pages(summary,company,year,draft,settings,first_page):
     # Keep all departments together; fit bubble spacing to the available plot width.
+    saved=summary.get('saved_findings',False)
     positive=[g for g in summary['departments'] if g['total']]
     chunks=[positive]
     buffer=BytesIO();width,height=landscape(A4);c=canvas.Canvas(buffer,pagesize=(width,height));diagnostics=[]
@@ -355,13 +356,13 @@ def risk_chart_pages(summary,company,year,draft,settings,first_page):
         furniture(c,width,height,company,year,draft,settings,first_page+chunk_index)
         c.setFillColor(INK);c.setFont('Helvetica-Bold',19);c.drawString(55,height-80,'Overall Audit Findings - By Department')
         risks=summary['risks'];risk_text=' / '.join(f'{risks.get(k,0)} {k}' for k in ['High','Medium','Low']+(['Critical'] if risks.get('Critical') else [])+(['Unrated'] if risks.get('Unrated') else []))
-        c.setFont('Helvetica',9);c.drawString(55,height-100,f"{summary['points']} numbered observation points | {len(summary['departments'])} departments | {risk_text}")
+        c.setFont('Helvetica',9);c.drawString(55,height-100,f"{summary['points']} {"saved findings" if saved else "numbered observation points"} | {len(summary['departments'])} departments | {risk_text}")
         legend_x=61
         for risk in RISK_ORDER:
             if not any(g['highest']==risk for g in positive):continue
             c.setFillColor(colors.HexColor(RISK_COLOURS[risk]));c.circle(legend_x+5,480,5,fill=1,stroke=0);c.setFillColor(INK);c.setFont('Helvetica',8);c.drawString(legend_x+15,477,risk);legend_x+=70
         c.setStrokeColor(colors.HexColor('#7ebac2'));c.rect(55,124,732,333,fill=0,stroke=1);c.setFillColor(colors.HexColor('#aac7f6'));c.rect(55,432,732,25,fill=1,stroke=0)
-        c.setFillColor(colors.HexColor('#162e4c'));c.setFont('Helvetica-Bold',11);c.drawString(65,440,'Priority and numbered finding count'+(f' ({chunk_index+1}/{len(chunks)})' if len(chunks)>1 else ''))
+        c.setFillColor(colors.HexColor('#162e4c'));c.setFont('Helvetica-Bold',11);c.drawString(65,440,('Priority and finding count' if saved else 'Priority and numbered finding count')+(f' ({chunk_index+1}/{len(chunks)})' if len(chunks)>1 else ''))
         x0,y0,x1,y1=120,166,770,414
         c.setStrokeColor(colors.black);c.setLineWidth(1);c.line(x0,y0,x1,y0);c.line(x0,y0,x0,y1)
         for x,y,angle in [(x1,y0,0),(x0,y1,90)]:
@@ -380,7 +381,7 @@ def risk_chart_pages(summary,company,year,draft,settings,first_page):
             c.drawRightString(x0-6,zero+n*step-2,str(n))
         for category,(left,right) in bands.items():c.drawCentredString((left+right)/2,153,category)
         c.drawCentredString((x0+x1)/2,140,'Highest recorded priority of the department')
-        c.saveState();c.translate(83,290);c.rotate(90);c.drawCentredString(0,0,'Numbered observation / finding points');c.restoreState()
+        c.saveState();c.translate(83,290);c.rotate(90);c.drawCentredString(0,0,'Number of findings' if saved else 'Numbered observation / finding points');c.restoreState()
         c.setStrokeColor(colors.HexColor('#8c8c8c'));c.setDash(3,3);c.line(x0,zero+tick_max/2*step,x1,zero+tick_max/2*step)
         if 'High' in bands:c.line(bands['High'][0],y0,bands['High'][0],y1)
         c.setDash();positions=[]
@@ -397,10 +398,10 @@ def risk_chart_pages(summary,company,year,draft,settings,first_page):
         for i,a in enumerate(positions):
             for b in positions[i+1:]:
                 if math.hypot(a['x']-b['x'],a['y']-b['y'])<a['r']+b['r']+1:raise ValueError('Overlapping risk bubbles')
-        if not groups:c.setFillColor(INK);c.setFont('Helvetica',11);c.drawCentredString((x0+x1)/2,290,'No numbered observation points in this report.')
+        if not groups:c.setFillColor(INK);c.setFont('Helvetica',11);c.drawCentredString((x0+x1)/2,290,'No issue findings in this report.' if saved else 'No numbered observation points in this report.')
         c.setFillColor(INK);c.setFont('Helvetica',8)
-        c.drawString(55,96,f"Counts use numbered points in Observations / Findings, including restarted lists. {summary['unnumbered']} unnumbered observation section(s) excluded.")
-        c.drawString(55,81,f"Each point inherits its section's priority. {summary['sections']} saved sections are not counted as {summary['sections']} findings.")
+        c.drawString(55,96,'Each saved issue counts once. Good points are excluded.' if saved else f"Counts use numbered points in Observations / Findings, including restarted lists. {summary['unnumbered']} unnumbered observation section(s) excluded.")
+        c.drawString(55,81,'Counts use the recorded priority of each finding.' if saved else f"Each point inherits its section's priority. {summary['sections']} saved sections are not counted as {summary['sections']} findings.")
         c.drawString(55,66,'Colour and horizontal band show the highest priority; each bubble also states the number of High-priority points.')
         diagnostics.extend(positions);c.showPage()
     c.save();return buffer.getvalue(),diagnostics

@@ -23,7 +23,7 @@ class AnnualReportTests(unittest.TestCase):
      for draft in [True,False]:
       chosen=row(1,year=year,status='Draft' if draft else 'Open');other=row(2,year=year,status='Open' if draft else 'Draft');chosen['finding']='1. CHOSEN_ONLY\n2. Another point';other['finding']='1. DO_NOT_EXPORT'
       pdf=render([chosen,other],draft,year);t=text(pdf)
-      self.assertIn('Table of Contents',t);self.assertIn('Overall Audit Findings',t);self.assertIn('2 numbered observation points',t);self.assertIn('CHOSEN_ONLY',t);self.assertNotIn('DO_NOT_EXPORT',t)
+      self.assertIn('Table of Contents',t);self.assertIn('Overall Audit Findings',t);self.assertIn('1 saved findings',t);self.assertIn('CHOSEN_ONLY',t);self.assertNotIn('DO_NOT_EXPORT',t)
       self.assertEqual(pdf.metadata['/AuditReportYear'],year);self.assertEqual(pdf.metadata['/AuditReportMode'],'draft' if draft else 'final');self.assertEqual(pdf.metadata['/AuditNumberedPoints'],'2');self.assertIn(year,t);self.assertIn('I N T E R N A L',t)
       if draft:self.assertTrue(all('DRAFT - FOR REVIEW ONLY' in p.extract_text() for p in pdf.pages[1:]))
       else:self.assertNotIn('DRAFT',t);self.assertTrue(all(year+' FINALISED AUDIT REPORT' in p.extract_text() for p in pdf.pages[1:]))
@@ -209,7 +209,7 @@ class AnnualReportTests(unittest.TestCase):
  def test_legacy_metadata_missing_is_disclosed_and_not_backfilled(self):
     import copy
     entry=row('legacy');original=copy.deepcopy(entry);pdf=render([entry]);self.assertEqual(entry,original)
-    self.assertEqual(pdf.metadata['/AuditGoodPointClassificationMissing'],'1');self.assertIn('good points are not yet separated',text(pdf));self.assertIn('multiple observations',text(pdf))
+    self.assertEqual(pdf.metadata['/AuditGoodPointClassificationMissing'],'1');self.assertIn('departments audited at Synthetic Estate',text(pdf));self.assertIn('multiple observations',text(pdf))
  def test_repeat_table_long_rows_keep_title_and_page_reference_together(self):
     entries=[]
     for i in range(40):
